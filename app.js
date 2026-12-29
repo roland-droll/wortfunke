@@ -288,7 +288,42 @@ function blitzrunde() {
   frage();
 }
 
-const lektion = (l) => runde(baueAufgaben(l), l);
+const abfrage = (l) => runde(baueAufgaben(l), l);
+// Neue Lektionen beginnen mit dem Kennenlernen, geschaffte direkt mit den Aufgaben.
+const lektion = (l) => (lies().fertig.includes(l.id) ? abfrage(l) : kennenlernen(l));
+
+// Stellt erst jedes Wort einzeln vor, dann alle Sätze der Lektion.
+function kennenlernen(l, i = 0) {
+  const schritte = l.woerter.length + 1;
+  const kopf = el("header", {},
+    knopf("✕", startSeite, "klein"),
+    el("progress", { max: schritte, value: i }),
+    el("span", { textContent: "👀" }));
+  const zurueck = i ? knopf("Zurück", () => kennenlernen(l, i - 1)) : null;
+  const direkt = knopf("Kenne ich schon, gleich zu den Aufgaben", () => abfrage(l), "leise");
+
+  if (i < l.woerter.length) {
+    const [de, en] = l.woerter[i];
+    const weiter = knopf("Weiter", () => kennenlernen(l, i + 1), "haupt");
+    zeige(kopf, el("h2", { textContent: "Neues Wort" }),
+      el("div", { className: "karte" },
+        el("strong", { textContent: en }),
+        el("p", { textContent: de }),
+        kannSprechen() ? knopf("🔊 Anhören", () => sprich(en)) : null),
+      weiter, zurueck, direkt);
+    weiter.focus();
+    if (lies().ton) sprich(en);
+    return;
+  }
+  zeige(kopf, el("h2", { textContent: "So benutzt du sie" }),
+    ...l.saetze.map(([de, en]) => el("div", { className: "karte klein-karte" },
+      el("strong", { textContent: en }),
+      el("p", { textContent: de }),
+      kannSprechen() ? knopf("🔊 Anhören", () => sprich(en)) : null)),
+    knopf("Los geht’s", () => abfrage(l), "haupt"), zurueck);
+  window.scrollTo(0, 0);
+}
+
 const uebung = () => runde(mische(fehlerAufgaben(lies())).slice(0, 8), null);
 
 // Spielt Aufgaben durch. Ohne Lektion ist es eine Fehler-Übung: keine Herzen, 5 Punkte.
@@ -453,7 +488,8 @@ function runde(aufgaben, l) {
 
   function verloren() {
     zeige(el("h1", { textContent: "💔 Keine Herzen mehr" }),
-      knopf("Noch einmal", () => lektion(l), "haupt"), knopf("Zur Übersicht", startSeite));
+      knopf("Noch einmal", () => abfrage(l), "haupt"),
+      knopf("👀 Wörter ansehen", () => kennenlernen(l)), knopf("Zur Übersicht", startSeite));
   }
 
   naechste();

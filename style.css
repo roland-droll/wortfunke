@@ -34,3 +34,8 @@ li.fehlt { opacity: .5; }
 .leise { border: 0; background: none; text-decoration: underline; }
 .treffer:disabled { opacity: 1; background: #c9f2d5; color: #111; }
 .daneben:disabled { opacity: 1; background: #ffd4d4; color: #111; }
+.karte { margin: 12px 0; padding: 20px 16px; border: 2px solid var(--rand); border-radius: 14px; background: var(--karte); }
+.karte strong { font-size: 32px; }
+.karte p { margin: 6px 0; }
+.klein-karte { padding: 10px 16px; }
+.klein-karte strong { font-size: 20px; }
