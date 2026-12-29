@@ -52,3 +52,5 @@ textarea { font-size: 13px; overflow-wrap: anywhere; }
 .stufe3 { border-color: #c2410c; }
 summary { padding: 12px 4px; font-size: 18px; font-weight: 700; cursor: pointer; }
 .tipp { padding: 12px; border-left: 4px solid #d9a400; text-align: left; }
+.frei { border-color: #0f8a8a; }
+div.blase { padding: 14px; margin: 6px 0; border: 2px solid var(--rand); border-radius: 14px; font-weight: 700; overflow-wrap: anywhere; }

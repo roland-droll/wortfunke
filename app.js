@@ -37,7 +37,7 @@ function lies() {
   // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler,
   // blitz: Rekord der Blitzrunde, gesprochen: richtig Nachgesprochenes, mikro: Hinweis bestätigt,
   // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
-  const leer = { punkte: 0, fertig: [], dialoge: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true };
+  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
     if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
@@ -101,6 +101,7 @@ function abzeichen(s) {
     ["💬", "Gesprächig", "3 Dialoge geschafft", s.dialoge.length >= 3],
     ["🗣️", "Plaudertasche", "20 Dialoge geschafft", s.dialoge.length >= 20],
     ["🎓", "Für Erfahrene", "Einen Dialog der höchsten Stufe geschafft", s.dialoge.some((id) => /(^|-)s3-/.test(id))],
+    ["🎙️", "Frei heraus", "Ein freies Gespräch geführt", s.frei.length >= 1],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
     ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
@@ -147,7 +148,8 @@ const WORTFORMEN = {
   it: { uno: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12, venti: 20, trenta: 30, trent: 30, quaranta: 40, cento: 100 },
 };
 const ohneAkzente = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/œ/g, "oe");
-function hoerForm(text) {
+// gleichklang: auch gleich klingende Wörter zusammenlegen (know/no); sonst nur Zahlwörter.
+function hoerForm(text, gleichklang = true) {
   const t = ohneAkzente(text.toLowerCase()).replace(/[’`]/g, "'")
     .replace(/€\s?(\d+)/g, "$1 euros").replace(/(\d+)\s?€/g, "$1 euros");
   const code = sprachCode().slice(0, 2);
@@ -157,7 +159,7 @@ function hoerForm(text) {
     : t.replace(/(\d+):00/g, "$1");
   return form.replace(/\beuros\b/g, "euro")
     .replace(/[^a-z0-9 ]/g, " ").split(" ").filter(Boolean)
-    .map((w) => String(woerter[w] ?? w));
+    .map((w) => (gleichklang || (typeof woerter[w] === "number" && !/^too?$/.test(w)) ? String(woerter[w] ?? w) : w));
 }
 const englischeForm = (t) => t.replace(/(\d+):00/g, "$1 o'clock")
     .replace(/o'clock/g, "oclock").replace(/can't/g, "can not").replace(/n't\b/g, " not").replace(/'m\b/g, " am")
@@ -185,13 +187,13 @@ const MIKRO_FEHLER = {
   "language-not-supported": "Die Spracherkennung kann diese Sprache hier nicht.",
 };
 
-// Taste zum Nachsprechen samt Ergebniszeile, oder null, wenn der Browser es nicht kann.
-function nachsprechen(text) {
+// Mikrofontaste samt Ergebniszeile, oder null, wenn der Browser es nicht kann.
+// beiErgebnis bekommt die erkannten Varianten und gibt den Text für die Ergebniszeile zurück.
+function aufnahme(normal, beiErgebnis) {
   if (!Erkennung) return null;
-  const NORMAL = "🎤 Nachsprechen";
   const meldung = el("p", { className: "gehoert" });
   meldung.setAttribute("role", "status");
-  const taste = knopf(NORMAL, () => {
+  const taste = knopf(normal, () => {
     if (laufend?.taste === taste) return laufend.e.stop();
     if (lies().mikro) return hoereZu();
     meldung.replaceChildren(
@@ -207,18 +209,20 @@ function nachsprechen(text) {
     laufend?.e.abort();
     const e = new Erkennung();
     let antwort = "Ich habe nichts gehört. Versuch es noch einmal.";
+    let varianten = null;
     e.lang = sprachCode();
     e.maxAlternatives = 5;
-    e.onresult = (ev) => (antwort = bewerte([...ev.results[0]].map((x) => x.transcript)));
+    e.onresult = (ev) => (varianten = [...ev.results[0]].map((x) => x.transcript));
     e.onerror = (ev) => {
       if (ev.error === "aborted") antwort = "";
       else if (ev.error !== "no-speech") antwort = MIKRO_FEHLER[ev.error] ?? "Die Spracherkennung hat nicht geklappt.";
     };
     e.onend = () => {
       if (laufend?.e === e) laufend = null;
-      taste.textContent = NORMAL;
+      taste.textContent = normal;
       taste.classList.remove("aktiv");
-      meldung.textContent = antwort;
+      if (!taste.isConnected) return; // Seite inzwischen verlassen
+      meldung.textContent = varianten ? beiErgebnis(varianten) : antwort;
     };
     try {
       e.start();
@@ -231,7 +235,10 @@ function nachsprechen(text) {
     taste.classList.add("aktiv");
     meldung.textContent = "";
   }
+  return el("div", {}, taste, meldung);
+}
 
+function nachsprechen(text) {
   function bewerte(varianten) {
     const beste = varianten.reduce((a, b) => (trefferquote(text, b) > trefferquote(text, a) ? b : a));
     const quote = trefferquote(text, beste);
@@ -241,8 +248,7 @@ function nachsprechen(text) {
     }
     return `${quote >= 0.7 ? "👍 Fast perfekt." : "Noch nicht ganz."} Verstanden wurde: „${beste.trim()}“`;
   }
-
-  return el("div", {}, taste, meldung);
+  return aufnahme("🎤 Nachsprechen", bewerte);
 }
 
 async function startSeite() {
@@ -349,11 +355,106 @@ function dialogKnopf(d, s, offen) {
   return k;
 }
 
-// Dialoge der höheren Stufen am Kapitelende: Stufe 2 nach allen Lektionen, Stufe 3 nach Stufe 2.
+// Dialoge der höheren Stufen und freies Sprechen am Kapitelende: Stufe 2 nach allen Lektionen, Stufe 3 nach Stufe 2.
 function stufenDialoge(kapitel, s) {
   const alle = (daten.kurs.dialoge ?? []).filter((d) => d.kapitel === kapitel);
   const lektionen = daten.kurs.lektionen.filter((l) => l.kapitel === kapitel).every((l) => s.fertig.includes(l.id));
-  return alle.map((d) => dialogKnopf(d, s, lektionen && alle.every((x) => x.stufe >= d.stufe || s.dialoge.includes(x.id))));
+  const frei = (daten.kurs.gespraeche ?? []).filter((g) => g.kapitel === kapitel).map((g) => {
+    const da = s.frei.includes(g.id);
+    const k = knopf(`${lektionen ? (da ? "✓ " : "") + "🎙️" : "🔒"} Freies Sprechen: ${g.titel}`, () => freiesSprechen(g), "dialog frei" + (da ? " fertig" : ""));
+    k.disabled = !lektionen;
+    return k;
+  });
+  return [...alle.map((d) => dialogKnopf(d, s, lektionen && alle.every((x) => x.stufe >= d.stufe || s.dialoge.includes(x.id)))), ...frei];
+}
+
+// Hängt eine Sprechblase an und liest sie vor. verdeckt: Übersetzung erst nach Antippen.
+function sprechblase(verlauf, [de, ziel], klasse, verdeckt = false) {
+  const klein = el("small", { textContent: verdeckt ? "Antippen für die Übersetzung" : de });
+  verlauf.append(el("button", { type: "button", className: "blase " + klasse, onclick: () => { klein.textContent = de; sprich(ziel); } },
+    el("strong", { textContent: ziel }), el("br"), klein));
+  if (lies().ton) sprich(ziel);
+}
+
+// Kommt eines der Stichwörter vor? „wort*“ passt auf den Wortanfang, „*“ auf jede Antwort.
+function hatStichwort(text, stichwoerter) {
+  const form = (t) => hoerForm(t, false).join(" ");
+  const t = ` ${form(text)} `;
+  return stichwoerter.some((w) => (w === "*" ? t.trim() !== "" : t.includes(` ${form(w)}${w.endsWith("*") ? "" : " "}`)));
+}
+
+// Freies Sprechen: Die Antwort ist beliebig, geprüft werden nur Stichwörter. Ganz ohne KI.
+function freiesSprechen(g) {
+  const hatte = erreicht();
+  const verlauf = el("div", { className: "verlauf" });
+  const unten = el("section");
+  let beantwortet = 0;
+
+  function runde(i) {
+    if (i >= g.runden.length) return fertig();
+    const { frage, antworten, muster } = g.runden[i];
+    let versuche = 0;
+    sprechblase(verlauf, frage, "andere", true);
+    const hinweis = el("div");
+    hinweis.setAttribute("role", "status");
+    const eingabe = el("input", { autocomplete: "off", placeholder: "… oder hier tippen" });
+    eingabe.setAttribute("aria-label", "Deine Antwort");
+    eingabe.autocapitalize = "off";
+
+    const zeigeMuster = () => hinweis.replaceChildren(
+      el("p", { textContent: `Zum Beispiel: ${muster[1]}` }), el("p", { textContent: `(${muster[0]})` }),
+      kannSprechen() ? knopf("🔊 Beispiel anhören", () => sprich(muster[1])) : "",
+      knopf("Weiter ohne Antwort", () => runde(i + 1), "leise"));
+
+    function antworte(varianten) {
+      for (const text of varianten) {
+        const treffer = antworten.find((a) => hatStichwort(text, a.wenn));
+        if (treffer) return reagiere(text.trim(), treffer.dann);
+      }
+      if (++versuche > 1) zeigeMuster();
+      return `Verstanden wurde: „${varianten[0].trim()}“. Dazu fällt mir nichts ein. Sag es bitte anders.`;
+    }
+
+    function reagiere(text, dann) {
+      beantwortet++;
+      verlauf.append(el("div", { className: "blase ich", textContent: text }));
+      sprechblase(verlauf, dann, "andere", true);
+      const weiter = knopf("Weiter", () => runde(i + 1), "haupt");
+      unten.replaceChildren(el("p", { textContent: `Zum Vergleich: ${muster[1]} (${muster[0]})` }), weiter);
+      weiter.focus();
+      unten.scrollIntoView({ block: "end" });
+      return "";
+    }
+
+    const meldung = el("p", { className: "gehoert" });
+    unten.replaceChildren(...[
+      el("h3", { textContent: "Antworte, wie du möchtest" }),
+      aufnahme("🎤 Antwort sprechen", antworte),
+      el("form", { onsubmit: (ev) => {
+        ev.preventDefault();
+        if (eingabe.value.trim()) meldung.textContent = antworte([eingabe.value]);
+      } }, eingabe, el("button", { textContent: "Antworten", className: "haupt" })),
+      meldung, hinweis,
+      knopf("💡 Beispiel zeigen", zeigeMuster, "leise"),
+    ].filter(Boolean));
+    unten.scrollIntoView({ block: "end" });
+  }
+
+  function fertig() {
+    const genug = beantwortet >= 3;
+    abschluss({
+      punkte: beantwortet * 3,
+      hatte,
+      titel: genug ? "🎙️ Gut unterhalten!" : "🎙️ Gespräch beendet",
+      text: `${beantwortet} von ${g.runden.length} Fragen beantwortet` + (genug ? "" : ". Ab 3 Antworten zählt das Gespräch."),
+      gelernt: genug,
+      wie: (s) => { if (genug && !s.frei.includes(g.id)) s.frei.push(g.id); },
+    });
+  }
+
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: g.titel }), el("span", { textContent: "🎙️" })),
+    el("p", { textContent: "Freies Gespräch: Die App achtet auf passende Wörter, nicht auf die Grammatik." }), verlauf, unten);
+  runde(0);
 }
 
 // Gespräch in drei Stufen. Fehler kosten nichts.
@@ -364,12 +465,7 @@ function dialog(d) {
   const unten = el("section");
   const eigene = d.zeilen.filter((_, i) => i % 2).map((z) => z[1]);
   const stufe = d.stufe ?? 1;
-  const blase = ([de, ziel], klasse) => {
-    const klein = el("small", { textContent: stufe > 1 && klasse === "andere" ? "Antippen für die Übersetzung" : de });
-    verlauf.append(el("button", { type: "button", className: "blase " + klasse, onclick: () => { klein.textContent = de; sprich(ziel); } },
-      el("strong", { textContent: ziel }), el("br"), klein));
-    if (lies().ton) sprich(ziel);
-  };
+  const blase = (zeile, klasse) => sprechblase(verlauf, zeile, klasse, stufe > 1 && klasse === "andere");
 
   const auswahl = (ziel, richtig) => mische([ziel, ...mische(eigene.filter((x) => x !== ziel)).slice(0, 2)]).map((o) => knopf(o, (ev) => {
     if (o === ziel) return richtig();
@@ -462,7 +558,7 @@ function ausCode(text) {
     if (!Array.isArray(o.fertig) || !Array.isArray(o.tage)) return null;
     return {
       punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen),
-      fertig: texte(o.fertig), dialoge: texte(o.dialoge), falsch: texte(o.falsch),
+      fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), falsch: texte(o.falsch),
       tage: texte(o.tage).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
       sprache: Object.hasOwn(KURSE, o.sprache) ? o.sprache : "en",
     };
@@ -537,14 +633,16 @@ const hoerAufgaben = (l, [wDe, wEn], [sDe, sEn]) => [
 function baueAufgaben(l) {
   const woerter = mische(l.woerter);
   const saetze = mische(l.saetze);
+  const gross = woerter.length >= 10; // dann kommt jedes Wort genau einmal in Auswahl, Tippen oder Paaren dran
+  const n = gross ? 4 : 3;
   return [
-    ...woerter.slice(0, 3).map(([de, en]) => ({
+    ...woerter.slice(0, n).map(([de, en]) => ({
       art: "wahl", frage: de, loesung: en, merke: schluessel(l, de),
       optionen: mische([en, ...mische(l.woerter.filter((w) => w[1] !== en)).slice(0, 2).map((w) => w[1])]),
     })),
-    { art: "paare", paare: mische(l.woerter).slice(0, 4) },
-    ...saetze.slice(0, l.stufe > 1 ? 3 : 2).map(satzAufgabe(l)),
-    ...woerter.slice(3, 5).map(tippAufgabe(l)),
+    { art: "paare", paare: gross ? woerter.slice(6, 10) : mische(l.woerter).slice(0, 4) },
+    ...saetze.slice(0, (l.stufe ?? 1) + 1).map(satzAufgabe(l)),
+    ...woerter.slice(n, n + 2).map(tippAufgabe(l)),
     ...(lies().ton && kannSprechen() ? hoerAufgaben(l, woerter[5] ?? woerter[0], saetze.at(-1)) : []),
   ];
 }
