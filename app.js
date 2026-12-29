@@ -24,11 +24,13 @@ const mische = (liste) => {
 
 // Der Fortschritt bleibt nur auf diesem Gerät (localStorage).
 function lies() {
+  // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler
+  const leer = { punkte: 0, fertig: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, ton: true };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
-    if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return s;
+    if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
   } catch { /* kaputt oder gesperrt: neu anfangen */ }
-  return { punkte: 0, fertig: [], tage: [] };
+  return leer;
 }
 
 // Datum in der Ortszeit, z. B. 2026-03-10.
@@ -46,14 +48,71 @@ function serie(tage) {
   return n;
 }
 
-function speichere(lektionId, punkte) {
+// Ändert den Stand und speichert ihn. Wirft, wenn der Browser nicht speichern darf.
+function aendere(wie) {
   const s = lies();
-  const heute = tagText(new Date());
-  s.punkte += punkte;
-  if (!s.fertig.includes(lektionId)) s.fertig.push(lektionId);
-  if (!s.tage.includes(heute)) s.tage.push(heute);
+  wie(s);
   localStorage.setItem(SCHLUESSEL, JSON.stringify(s));
   return s;
+}
+
+// Längste Serie, damit Abzeichen auch nach einer Pause bleiben.
+function laengsteSerie(tage) {
+  const alle = new Set(tage);
+  let beste = 0;
+  let laenge = 0;
+  let vorher = "";
+  for (const tag of [...alle].sort()) {
+    const [j, m, t] = tag.split("-").map(Number);
+    laenge = vorher && tagText(new Date(j, m - 1, t - 1)) === vorher ? laenge + 1 : 1;
+    beste = Math.max(beste, laenge);
+    vorher = tag;
+  }
+  return beste;
+}
+
+// Alle Abzeichen; ob sie erreicht sind, ergibt sich immer aus dem Stand.
+function abzeichen(s) {
+  const alle = daten.kurs.lektionen;
+  const fertig = (liste) => liste.every((l) => s.fertig.includes(l.id));
+  const tage = laengsteSerie(s.tage);
+  const kapitel = [...new Set(alle.map((l) => l.kapitel).filter(Boolean))];
+  return [
+    ["🌱", "Erster Schritt", "Eine Lektion geschafft", s.fertig.length > 0],
+    ["💎", "Fehlerfrei", "Eine Lektion ohne Fehler", s.perfekt >= 1],
+    ["👑", "Meisterhaft", "10 Lektionen ohne Fehler", s.perfekt >= 10],
+    ["🔥", "Dranbleiber", "3 Tage in Folge gelernt", tage >= 3],
+    ["🚀", "Wochenheld", "7 Tage in Folge gelernt", tage >= 7],
+    ["🌟", "Monatsheld", "30 Tage in Folge gelernt", tage >= 30],
+    ["🔁", "Aus Fehlern gelernt", "10 Fehler erfolgreich wiederholt", s.geuebt >= 10],
+    ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
+    ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
+  ].map(([bild, titel, text, da]) => ({ bild, titel, text, da }));
+}
+
+// --- Aussprache über die Stimme des Geräts ---
+const stimmen = () => window.speechSynthesis?.getVoices() ?? [];
+const sprachCode = () => daten.kurs.stimme ?? "en-GB";
+const passt = (v, code) => v.lang.replace("_", "-").toLowerCase().startsWith(code.toLowerCase());
+stimmen(); // stößt in manchen Browsern erst das Laden der Stimmen an
+
+function kannSprechen() {
+  if (!window.speechSynthesis) return false;
+  const liste = stimmen();
+  // Leere Liste heißt oft nur „noch nicht geladen“.
+  return !liste.length || liste.some((v) => passt(v, sprachCode().slice(0, 2)));
+}
+
+function sprich(text) {
+  if (!kannSprechen()) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = sprachCode();
+  const liste = stimmen();
+  const v = liste.find((x) => passt(x, u.lang)) ?? liste.find((x) => passt(x, u.lang.slice(0, 2)));
+  if (v) u.voice = v;
+  u.rate = 0.9;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
 }
 
 async function startSeite() {
@@ -68,6 +127,8 @@ async function startSeite() {
   }
   const s = lies();
   const heute = s.tage.includes(tagText(new Date()));
+  const offeneFehler = fehlerAufgaben(s);
+  const orden = abzeichen(s);
   const lektionen = daten.kurs.lektionen.flatMap((l, i) => {
     const vorher = daten.kurs.lektionen[i - 1];
     const fertig = s.fertig.includes(l.id);
@@ -84,10 +145,37 @@ async function startSeite() {
     el("h1", { textContent: "Wortfunke" }),
     el("h2", { textContent: daten.kurs.sprache }),
     el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
-    el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute fehlt noch eine Lektion." }),
+    el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute hast du noch nicht gelernt." }),
+    offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
+    el("nav", {},
+      knopf(`🏅 Abzeichen ${orden.filter((o) => o.da).length}/${orden.length}`, abzeichenSeite),
+      kannSprechen() ? knopf(s.ton ? "🔊 Ton an" : "🔇 Ton aus", () => {
+        try { aendere((x) => (x.ton = !x.ton)); } catch { /* bleibt, wie es ist */ }
+        startSeite();
+      }) : null),
+    kannSprechen() ? null : el("p", { textContent: `Aussprache: Auf diesem Gerät fehlt eine Stimme für ${daten.kurs.sprache}.` }),
     ...lektionen,
   );
 }
+
+function abzeichenSeite() {
+  zeige(
+    el("h2", { textContent: "Deine Abzeichen" }),
+    el("ul", {}, ...abzeichen(lies()).map(ordenZeile)),
+    knopf("Zurück", startSeite, "haupt"),
+  );
+}
+const ordenZeile = (o) => el("li", { className: o.da ? "" : "fehlt" },
+  el("span", { className: "bild", textContent: o.da ? o.bild : "🔒" }),
+  el("span", {}, el("strong", { textContent: o.titel }), el("br"), o.text));
+
+const schluessel = (l, de) => `${l.id}|${de}`;
+const satzAufgabe = (l) => ([de, en]) => ({ art: "satz", frage: de, loesung: en, merke: schluessel(l, de) });
+const tippAufgabe = (l) => ([de, en]) => ({ art: "tippen", frage: de, loesung: en, merke: schluessel(l, de) });
+
+// Gemerkte Fehler als Aufgaben; was es im Kurs nicht mehr gibt, fällt weg.
+const fehlerAufgaben = (s) => daten.kurs.lektionen.flatMap((l) =>
+  [...l.woerter.map(tippAufgabe(l)), ...l.saetze.map(satzAufgabe(l))]).filter((a) => s.falsch.includes(a.merke));
 
 // Eine Lektion: Auswahl, Paare, Satzbau und Tippen gemischt.
 function baueAufgaben(l) {
@@ -95,12 +183,12 @@ function baueAufgaben(l) {
   const saetze = mische(l.saetze);
   return [
     ...woerter.slice(0, 3).map(([de, en]) => ({
-      art: "wahl", frage: de, loesung: en,
+      art: "wahl", frage: de, loesung: en, merke: schluessel(l, de),
       optionen: mische([en, ...mische(l.woerter.filter((w) => w[1] !== en)).slice(0, 2).map((w) => w[1])]),
     })),
     { art: "paare", paare: mische(l.woerter).slice(0, 4) },
-    ...saetze.slice(0, 2).map(([de, en]) => ({ art: "satz", frage: de, loesung: en })),
-    ...woerter.slice(3, 5).map(([de, en]) => ({ art: "tippen", frage: de, loesung: en })),
+    ...saetze.slice(0, 2).map(satzAufgabe(l)),
+    ...woerter.slice(3, 5).map(tippAufgabe(l)),
   ];
 }
 
@@ -109,11 +197,16 @@ const gleich = (a, b) => {
   return norm(a) === norm(b);
 };
 
-function lektion(l) {
-  const aufgaben = baueAufgaben(l);
+const lektion = (l) => runde(baueAufgaben(l), l);
+const uebung = () => runde(mische(fehlerAufgaben(lies())).slice(0, 8), null);
+
+// Spielt Aufgaben durch. Ohne Lektion ist es eine Fehler-Übung: keine Herzen, 5 Punkte.
+function runde(aufgaben, l) {
   const gesamt = aufgaben.length;
   let geschafft = 0;
   let fehler = 0;
+  const danebenGewesen = new Set();
+  const hatte = new Set(abzeichen(lies()).filter((o) => o.da).map((o) => o.titel));
 
   function naechste() {
     if (!aufgaben.length) return ende();
@@ -121,7 +214,7 @@ function lektion(l) {
     const kopf = el("header", {},
       knopf("✕", startSeite, "klein"),
       el("progress", { max: gesamt, value: geschafft }),
-      el("span", { textContent: `❤️ ${daten.herzen - fehler}` }));
+      el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : "🔁" }));
     ({ wahl, paare, satz, tippen })[a.art](a, kopf);
   }
 
@@ -132,12 +225,30 @@ function lektion(l) {
     else {
       fehler++;
       aufgaben.push(a);
+      danebenGewesen.add(a.merke);
     }
+    merkeErgebnis(a, richtig);
     inhalt.querySelectorAll("button, input").forEach((e) => (e.disabled = true));
-    const weiter = knopf("Weiter", () => (fehler >= daten.herzen ? verloren() : naechste()), "haupt");
+    const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
     inhalt.append(el("div", { className: richtig ? "richtig" : "falsch" },
-      el("p", { textContent: richtig ? "Richtig!" : `Leider falsch. Richtig: ${loesung}` }), weiter));
+      el("p", { textContent: richtig ? "Richtig!" : `Leider falsch. Richtig: ${loesung}` }),
+      loesung && kannSprechen() ? knopf(`🔊 ${loesung}`, () => sprich(loesung)) : null, weiter));
     weiter.focus();
+    if (loesung && lies().ton) sprich(loesung);
+  }
+
+  // Falsches kommt auf die Übungsliste. Herunter kommt es nur, wenn es
+  // in der Übung gleich beim ersten Mal stimmt.
+  function merkeErgebnis(a, richtig) {
+    if (!a.merke || (richtig && (l || danebenGewesen.has(a.merke)))) return;
+    try {
+      aendere((s) => {
+        const vorher = s.falsch.length;
+        s.falsch = s.falsch.filter((m) => m !== a.merke);
+        if (!richtig) s.falsch.push(a.merke);
+        else if (s.falsch.length < vorher) s.geuebt++;
+      });
+    } catch { /* ohne Speicher geht es ohne Übungsliste weiter */ }
   }
 
   function wahl(a, kopf) {
@@ -180,15 +291,16 @@ function lektion(l) {
     let offen = a.paare.length;
     const feld = (text, paar, seite) => {
       const b = knopf(text, () => {
+        if (seite === "en" && lies().ton) sprich(text);
         if (!gewaehlt || gewaehlt.seite === seite) {
           gewaehlt?.b.classList.remove("aktiv");
           gewaehlt = { b, paar, seite };
           b.classList.add("aktiv");
           return;
         }
-        const passt = gewaehlt.paar === paar;
+        const stimmt = gewaehlt.paar === paar;
         gewaehlt.b.classList.remove("aktiv");
-        if (passt) {
+        if (stimmt) {
           gewaehlt.b.disabled = b.disabled = true;
           if (--offen === 0) werte(true, "", inhalt);
         } else {
@@ -208,15 +320,25 @@ function lektion(l) {
   }
 
   function ende() {
-    const punkte = 10 + daten.herzen - fehler;
+    const punkte = l ? 10 + daten.herzen - fehler : 5;
     let stand;
     try {
-      stand = speichere(l.id, punkte);
+      stand = aendere((s) => {
+        const heute = tagText(new Date());
+        s.punkte += punkte;
+        if (!s.tage.includes(heute)) s.tage.push(heute);
+        if (l && !s.fertig.includes(l.id)) s.fertig.push(l.id);
+        if (l && !fehler) s.perfekt++;
+      });
     } catch {
       return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }), knopf("Neu versuchen", ende, "haupt"));
     }
+    const neue = abzeichen(stand).filter((o) => o.da && !hatte.has(o.titel));
     zeige(el("h1", { textContent: "🎉 Geschafft!" }),
       el("p", { textContent: `+${punkte} Punkte · 🔥 ${serie(stand.tage)} in Folge` }),
+      neue.length ? el("h3", { textContent: "Neues Abzeichen!" }) : null,
+      neue.length ? el("ul", {}, ...neue.map(ordenZeile)) : null,
+      l && fehler ? el("p", { textContent: "Deine Fehler findest du auf der Startseite unter „Fehler üben“." }) : null,
       knopf("Weiter", startSeite, "haupt"));
   }
 

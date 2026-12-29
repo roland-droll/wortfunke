@@ -26,9 +26,8 @@ button:disabled { opacity: .45; cursor: default; }
 .richtig, .falsch { margin-top: 12px; padding: 8px 12px; border-radius: 14px; color: #111; }
 .richtig { background: #c9f2d5; }
 .falsch { background: #ffd4d4; }
-.meldung, ol span:first-child { overflow-wrap: anywhere; }
-nav { display: flex; gap: 10px; margin-top: 16px; }
-ol { padding-left: 24px; text-align: left; }
-li { padding: 8px 0; border-bottom: 1px solid var(--rand); }
-li span:last-child { float: right; white-space: pre; }
-li.ich { font-weight: bold; }
+nav { display: flex; gap: 10px; }
+ul { list-style: none; padding: 0; text-align: left; }
+li { display: flex; align-items: center; gap: 14px; padding: 10px 4px; border-bottom: 1px solid var(--rand); }
+li .bild { font-size: 30px; }
+li.fehlt { opacity: .5; }
