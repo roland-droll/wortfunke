@@ -1,6 +1,6 @@
 // Erst aus dem Netz (neue Lektionen kommen sofort an), sonst aus dem Zwischenspeicher.
 const CACHE = "wortfunke-v1";
-const DATEIEN = ["./", "index.html", "app.js", "style.css", "kurs.json", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
+const DATEIEN = ["./", "index.html", "app.js", "style.css", "kurs.json", "kurs-es.json", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting(); // neue Fassung dieser Datei gilt sofort

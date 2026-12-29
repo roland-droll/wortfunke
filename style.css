@@ -8,14 +8,14 @@ main { max-width: 480px; margin: 0 auto; padding: 16px; text-align: center; }
 h1 { color: var(--lila); }
 header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 progress { flex: 1; height: 14px; accent-color: var(--lila); }
-input, button { font: inherit; width: 100%; padding: 14px; margin: 6px 0; border-radius: 14px; border: 2px solid var(--rand); background: var(--karte); color: var(--text); }
+input, button, textarea { font: inherit; width: 100%; padding: 14px; margin: 6px 0; border-radius: 14px; border: 2px solid var(--rand); background: var(--karte); color: var(--text); }
 button { cursor: pointer; border-bottom-width: 5px; }
 button:disabled { opacity: .45; cursor: default; }
 .haupt { background: var(--lila); border-color: #43289c; color: #fff; }
 .klein, .wort { width: auto; }
 .wort { margin: 4px; padding: 10px 14px; }
 .lektion { padding: 20px; }
-.lektion.fertig { border-color: #2e9e5b; }
+.lektion.fertig, .dialog.fertig { border-color: #2e9e5b; }
 .ablage, .vorrat { min-height: 68px; margin: 10px 0; }
 .ablage { border-bottom: 2px solid var(--rand); }
 .paare { display: flex; gap: 10px; }
@@ -26,7 +26,7 @@ button:disabled { opacity: .45; cursor: default; }
 .richtig, .falsch { margin-top: 12px; padding: 8px 12px; border-radius: 14px; color: #111; }
 .richtig { background: #c9f2d5; }
 .falsch { background: #ffd4d4; }
-nav { display: flex; gap: 10px; }
+nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 ul { list-style: none; padding: 0; text-align: left; }
 li { display: flex; align-items: center; gap: 14px; padding: 10px 4px; border-bottom: 1px solid var(--rand); }
 li .bild { font-size: 30px; }
@@ -41,3 +41,10 @@ li.fehlt { opacity: .5; }
 .klein-karte strong { font-size: 20px; }
 .gehoert { min-height: 1.4em; font-size: 16px; }
 .gehoert:empty { display: none; }
+.dialog { border-style: dashed; }
+.verlauf { display: flex; flex-direction: column; }
+.blase { width: auto; max-width: 85%; text-align: left; border-bottom-width: 2px; }
+.blase.andere { align-self: flex-start; border-bottom-left-radius: 2px; }
+.blase.ich { align-self: flex-end; border-bottom-right-radius: 2px; background: #e7e0ff; color: #211a36; }
+.breit { flex: 1; }
+textarea { font-size: 13px; overflow-wrap: anywhere; }

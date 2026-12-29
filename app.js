@@ -4,6 +4,11 @@ const app = document.getElementById("app");
 let daten = null; // Kurs, Herzen und Stand
 const HERZEN = 5;
 const SCHLUESSEL = "wortfunke";
+// Weitere Sprache: Kursdatei anlegen, hier und in sw.js eintragen. Kennungen der Lektionen müssen einmalig sein.
+const KURSE = {
+  en: { name: "Englisch", datei: "kurs.json" },
+  es: { name: "Spanisch", datei: "kurs-es.json" },
+};
 
 // Baut ein Element. Texte werden nie als HTML eingesetzt.
 function el(tag, eigenschaften = {}, ...kinder) {
@@ -28,8 +33,9 @@ const mische = (liste) => {
 // Der Fortschritt bleibt nur auf diesem Gerät (localStorage).
 function lies() {
   // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler,
-  // blitz: Rekord der Blitzrunde, gesprochen: richtig Nachgesprochenes, mikro: Hinweis bestätigt
-  const leer = { punkte: 0, fertig: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, ton: true };
+  // blitz: Rekord der Blitzrunde, gesprochen: richtig Nachgesprochenes, mikro: Hinweis bestätigt,
+  // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
+  const leer = { punkte: 0, fertig: [], dialoge: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
     if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
@@ -90,6 +96,7 @@ function abzeichen(s) {
     ["🌟", "Monatsheld", "30 Tage in Folge gelernt", tage >= 30],
     ["🔁", "Aus Fehlern gelernt", "10 Fehler erfolgreich wiederholt", s.geuebt >= 10],
     ["⚡", "Blitzmerker", "20 Richtige in einer Blitzrunde", s.blitz >= 20],
+    ["💬", "Gesprächig", "3 Dialoge geschafft", s.dialoge.length >= 3],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
     ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
@@ -127,17 +134,23 @@ const Erkennung = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 let laufend = null; // aktive Aufnahme
 
 // Die Erkennung schreibt Zahlen, Kurzformen und gleich klingende Wörter oft anders.
-const ZAHLEN = { one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, thirty: 30, hundred: 100 };
-const GLEICH_KLINGEND = { know: "no", write: "right", read: "red", meet: "meat", weak: "week", son: "sun", blew: "blue", brake: "break", tire: "tyre", color: "colour", i: "eye", goodbye: "bye", mum: "mom" };
+const ENGLISCH = { one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, thirty: 30, hundred: 100,
+  know: "no", write: "right", read: "red", meet: "meat", weak: "week", son: "sun", blew: "blue", brake: "break", tire: "tyre", color: "colour", i: "eye", goodbye: "bye", mum: "mom" };
+const SPANISCH = { uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, treinta: 30, cien: 100, ana: "anna" };
+const ohneAkzente = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 function hoerForm(text) {
-  return text.toLowerCase().replace(/[’`]/g, "'")
-    .replace(/€\s?(\d+)/g, "$1 euros").replace(/(\d+)\s?€/g, "$1 euros").replace(/(\d+):00/g, "$1 o'clock")
+  const t = ohneAkzente(text.toLowerCase()).replace(/[’`]/g, "'")
+    .replace(/€\s?(\d+)/g, "$1 euros").replace(/(\d+)\s?€/g, "$1 euros");
+  const spanisch = sprachCode().startsWith("es");
+  const woerter = spanisch ? SPANISCH : ENGLISCH;
+  return (spanisch ? t.replace(/(\d+):00/g, "$1") : englischeForm(t))
+    .replace(/[^a-z0-9 ]/g, " ").split(" ").filter(Boolean)
+    .map((w) => String(woerter[w] ?? w));
+}
+const englischeForm = (t) => t.replace(/(\d+):00/g, "$1 o'clock")
     .replace(/o'clock/g, "oclock").replace(/can't/g, "can not").replace(/n't\b/g, " not").replace(/'m\b/g, " am")
     .replace(/'re\b/g, " are").replace(/'ll\b/g, " will").replace(/'ve\b/g, " have").replace(/'d\b/g, " would").replace(/'s\b/g, " is")
-    .replace(/good bye/g, "goodbye").replace(/\b(?:one|a|1) hundred\b/g, "hundred")
-    .replace(/[^a-z0-9 ]/g, " ").split(" ").filter(Boolean)
-    .map((w) => String(ZAHLEN[w] ?? GLEICH_KLINGEND[w] ?? w));
-}
+    .replace(/good bye/g, "goodbye").replace(/\b(?:one|a|1) hundred\b/g, "hundred");
 
 // Anteil der Zielwörter, die in richtiger Reihenfolge gehört wurden (0 bis 1).
 function trefferquote(ziel, gehoert) {
@@ -221,13 +234,16 @@ function nachsprechen(text) {
 }
 
 async function startSeite() {
-  if (!daten) {
+  const { sprache, tage } = lies();
+  if (!sprache && !tage.length) return sprachSeite(); // allererster Start
+  const kurs = KURSE[sprache] ?? KURSE.en;
+  if (daten?.datei !== kurs.datei) {
     try {
-      const antwort = await fetch("kurs.json");
+      const antwort = await fetch(kurs.datei);
       if (!antwort.ok) throw new Error();
-      daten = { kurs: await antwort.json(), herzen: HERZEN };
+      daten = { kurs: await antwort.json(), datei: kurs.datei, herzen: HERZEN };
     } catch {
-      return zeige(el("p", { textContent: "Lektionen konnten nicht geladen werden." }), knopf("Neu versuchen", startSeite));
+      return zeige(el("p", { textContent: "Lektionen konnten nicht geladen werden." }), knopf("Neu versuchen", startSeite), knopf("Sprache wählen", sprachSeite));
     }
   }
   const s = lies();
@@ -241,7 +257,13 @@ async function startSeite() {
     const offen = fertig || !vorher || s.fertig.includes(vorher.id);
     const b = knopf((fertig ? "✓ " : offen ? "▶ " : "🔒 ") + l.titel, () => lektion(l), "lektion" + (fertig ? " fertig" : ""));
     b.disabled = !offen;
-    return l.kapitel && l.kapitel !== vorher?.kapitel ? [el("h3", { textContent: l.kapitel }), b] : [b];
+    const dialoge = (daten.kurs.dialoge ?? []).filter((d) => d.nach === l.id).map((d) => {
+      const da = s.dialoge.includes(d.id);
+      const k = knopf(`${fertig ? (da ? "✓ " : "") + "💬" : "🔒"} Dialog: ${d.titel}`, () => dialog(d), "dialog" + (da ? " fertig" : ""));
+      k.disabled = !fertig;
+      return k;
+    });
+    return [l.kapitel && l.kapitel !== vorher?.kapitel ? el("h3", { textContent: l.kapitel }) : null, b, ...dialoge].filter(Boolean);
   });
   zeige(
     el("header", {},
@@ -249,6 +271,7 @@ async function startSeite() {
       el("span", { textContent: `⭐ ${s.punkte}`, title: "Punkte" })),
     el("h1", { textContent: "Wortfunke" }),
     el("h2", { textContent: daten.kurs.sprache }),
+    knopf("🌍 Sprache wechseln", sprachSeite, "leise"),
     el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
     el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute hast du noch nicht gelernt." }),
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
@@ -258,11 +281,160 @@ async function startSeite() {
       kannSprechen() ? knopf(s.ton ? "🔊 Ton an" : "🔇 Ton aus", () => {
         try { aendere((x) => (x.ton = !x.ton)); } catch { /* bleibt, wie es ist */ }
         startSeite();
-      }) : null),
+      }) : null,
+      s.fertig.some((id) => daten.kurs.lektionen.some((l) => l.id === id)) ? knopf("📖 Wörterbuch", woerterbuch) : null,
+      knopf("💾 Sicherung", sicherung)),
     kannSprechen() ? null : el("p", { textContent: `Aussprache: Auf diesem Gerät fehlt eine Stimme für ${daten.kurs.sprache}.` }),
     Erkennung ? null : el("p", { textContent: "Nachsprechen: Dieser Browser hat keine Spracherkennung. Auf Android geht es mit Chrome." }),
     ...lektionen,
   );
+}
+
+function sprachSeite() {
+  zeige(
+    el("h1", { textContent: "Wortfunke" }),
+    el("h2", { textContent: "Welche Sprache möchtest du lernen?" }),
+    ...Object.entries(KURSE).map(([id, k]) => knopf(k.name, () => {
+      try {
+        aendere((s) => (s.sprache = id));
+      } catch {
+        return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }), knopf("Neu versuchen", sprachSeite, "haupt"));
+      }
+      startSeite();
+    }, "lektion")),
+    el("p", { textContent: "Du kannst jederzeit wechseln. Dein Fortschritt bleibt in jeder Sprache erhalten." }),
+  );
+}
+
+// Gespräch: Das Gegenüber spricht, man wählt die passende Antwort. Fehler kosten nichts.
+function dialog(d) {
+  const hatte = erreicht();
+  const verlauf = el("div", { className: "verlauf" });
+  const unten = el("section");
+  const eigene = d.zeilen.filter((_, i) => i % 2).map((z) => z[1]);
+  const blase = ([de, ziel], klasse) => {
+    verlauf.append(el("button", { type: "button", className: "blase " + klasse, onclick: () => sprich(ziel) },
+      el("strong", { textContent: ziel }), el("br"), el("small", { textContent: de })));
+    if (lies().ton) sprich(ziel);
+  };
+
+  function schritt(i) {
+    if (i >= d.zeilen.length) return fertig();
+    const [de, ziel] = d.zeilen[i + 1];
+    blase(d.zeilen[i], "andere");
+    const optionen = mische([ziel, ...mische(eigene.filter((x) => x !== ziel)).slice(0, 2)]);
+    unten.replaceChildren(el("h3", { textContent: `Antworte: „${de}“` }), ...optionen.map((o) => knopf(o, (ev) => {
+      if (o !== ziel) {
+        ev.currentTarget.classList.add("daneben");
+        ev.currentTarget.disabled = true;
+        return;
+      }
+      blase([de, ziel], "ich");
+      const weiter = knopf("Weiter", () => schritt(i + 2), "haupt");
+      unten.replaceChildren(...[nachsprechen(ziel), weiter].filter(Boolean));
+      weiter.focus();
+    })));
+    unten.scrollIntoView({ block: "end" });
+  }
+
+  function fertig() {
+    abschluss({
+      punkte: lies().dialoge.includes(d.id) ? 5 : 10,
+      hatte,
+      titel: "💬 Gespräch geschafft!",
+      text: "",
+      wie: (s) => { if (!s.dialoge.includes(d.id)) s.dialoge.push(d.id); },
+    });
+  }
+
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: d.titel }), el("span", { textContent: "💬" })), verlauf, unten);
+  schritt(0);
+}
+
+// Alle Wörter der geschafften Lektionen, durchsuchbar in beiden Sprachen.
+function woerterbuch() {
+  const s = lies();
+  const lektionen = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id));
+  const liste = el("div");
+  const einfach = (t) => ohneAkzente(t.toLowerCase());
+  const suche = el("input", { type: "search", placeholder: "Suchen …", autocomplete: "off", oninput: () => fuelle() });
+  suche.setAttribute("aria-label", "Im Wörterbuch suchen");
+  function fuelle() {
+    const q = einfach(suche.value.trim());
+    const teile = lektionen.flatMap((l) => {
+      const treffer = l.woerter.filter((w) => w.some((t) => einfach(t).includes(q)));
+      return treffer.length ? [el("h3", { textContent: l.titel }), el("ul", {}, ...treffer.map(zeile))] : [];
+    });
+    liste.replaceChildren(...(teile.length ? teile : [el("p", { textContent: "Nichts gefunden." })]));
+  }
+  const zeile = ([de, ziel]) => {
+    const ton = kannSprechen() ? knopf("🔊", () => sprich(ziel), "klein") : null;
+    ton?.setAttribute("aria-label", `${ziel} anhören`);
+    return el("li", {}, el("span", { className: "breit" }, el("strong", { textContent: ziel }), el("br"), de), ton);
+  };
+  fuelle();
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Wörterbuch" }), el("span", { textContent: "📖" })),
+    el("p", { textContent: `${lektionen.reduce((n, l) => n + l.woerter.length, 0)} gelernte Wörter auf ${daten.kurs.sprache}` }), suche, liste);
+}
+
+// --- Sicherung: Fortschritt als Text auf ein anderes Gerät übertragen ---
+const KENNUNG = "WORTFUNKE1:";
+const alsCode = (s) => KENNUNG + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(s))));
+
+// Liest einen Sicherungstext. Übernimmt nur bekannte, gültige Angaben; sonst null.
+function ausCode(text) {
+  try {
+    const rein = text.replace(/\s/g, "");
+    const start = rein.indexOf(KENNUNG);
+    if (start < 0) return null;
+    const bytes = Uint8Array.from(atob(rein.slice(start + KENNUNG.length)), (c) => c.charCodeAt(0));
+    const o = JSON.parse(new TextDecoder().decode(bytes));
+    const zahl = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
+    const texte = (x) => (Array.isArray(x) ? [...new Set(x.filter((t) => typeof t === "string"))] : []);
+    if (!Array.isArray(o.fertig) || !Array.isArray(o.tage)) return null;
+    return {
+      punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen),
+      fertig: texte(o.fertig), dialoge: texte(o.dialoge), falsch: texte(o.falsch),
+      tage: texte(o.tage).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
+      sprache: Object.hasOwn(KURSE, o.sprache) ? o.sprache : "en",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function sicherung() {
+  const code = alsCode(lies());
+  const feld = el("textarea", { value: code, readOnly: true, rows: 4, onfocus: () => feld.select() });
+  feld.setAttribute("aria-label", "Dein Sicherungstext");
+  const eingabe = el("textarea", { rows: 4, placeholder: "Sicherungstext hier einfügen" });
+  const meldung = el("p");
+  const kopieren = knopf("Text kopieren", async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      kopieren.textContent = "✓ Kopiert";
+    } catch {
+      feld.focus(); // dann von Hand kopieren
+      kopieren.textContent = "Bitte den markierten Text kopieren";
+    }
+  }, "haupt");
+  const kurz = (s) => `${s.punkte} Punkte und ${s.fertig.length} Lektionen`;
+  const laden = knopf("Fortschritt übernehmen", () => {
+    const neu = ausCode(eingabe.value);
+    if (!neu) return meldung.replaceChildren("Das ist kein gültiger Sicherungstext. Bitte vollständig einfügen.");
+    meldung.replaceChildren(`Die Sicherung enthält ${kurz(neu)}. Sie ersetzt den Stand auf diesem Gerät (${kurz(lies())}).`,
+      knopf("Ja, ersetzen", () => {
+        try {
+          aendere((s) => Object.assign(s, neu));
+        } catch {
+          return meldung.replaceChildren("Speichern hat nicht geklappt.");
+        }
+        startSeite();
+      }, "haupt"));
+  });
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Sicherung" }), el("span", { textContent: "💾" })),
+    el("p", { textContent: "Neues Handy? Kopiere diesen Text, schick ihn dir selbst und füge ihn auf dem neuen Gerät unten ein." }),
+    feld, kopieren, el("h3", { textContent: "Sicherung einspielen" }), eingabe, laden, meldung);
 }
 
 function abzeichenSeite() {
@@ -310,7 +482,7 @@ function baueAufgaben(l) {
 }
 
 const gleich = (a, b) => {
-  const norm = (t) => t.toLowerCase().replace(/[.,!?]/g, "").replace(/\s+/g, " ").trim();
+  const norm = (t) => ohneAkzente(t.toLowerCase()).replace(/[.,!?¿¡]/g, "").replace(/\s+/g, " ").trim();
   return norm(a) === norm(b);
 };
 
@@ -451,7 +623,7 @@ function runde(aufgaben, l) {
   }
 
   // Zeigt das Ergebnis; falsche Aufgaben kommen am Ende noch einmal.
-  function werte(richtig, loesung, inhalt) {
+  function werte(richtig, loesung, inhalt, hinweis = "") {
     const a = aufgaben.shift();
     if (richtig) geschafft++;
     else {
@@ -463,7 +635,7 @@ function runde(aufgaben, l) {
     inhalt.querySelectorAll("button, input").forEach((e) => (e.disabled = true));
     const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
     inhalt.append(el("div", { className: richtig ? "richtig" : "falsch" },
-      el("p", { textContent: (richtig ? "Richtig! " : "Leider falsch. Richtig: ") + (a.erklaerung ?? (richtig ? "" : loesung)) }),
+      el("p", { textContent: (richtig ? "Richtig! " : "Leider falsch. Richtig: ") + (a.erklaerung ?? (richtig ? hinweis : loesung)) }),
       loesung && kannSprechen() ? knopf(`🔊 ${loesung}`, () => sprich(loesung)) : null,
       loesung ? nachsprechen(loesung) : null, weiter));
     weiter.focus();
@@ -493,9 +665,15 @@ function runde(aufgaben, l) {
 
   function tippen(a, kopf) {
     const inhalt = el("section");
-    const feld = el("input", { placeholder: "auf Englisch", autocomplete: "off", autocapitalize: "off", spellcheck: false });
-    inhalt.append(el("h2", { textContent: `Schreibe „${a.frage}“ auf Englisch` }),
-      el("form", { onsubmit: (ev) => { ev.preventDefault(); if (feld.value.trim() && !feld.disabled) werte(gleich(feld.value, a.loesung), a.loesung, inhalt); } },
+    const pruefe = () => {
+      const richtig = gleich(feld.value, a.loesung);
+      // Fehlende Akzente zählen nicht als Fehler, werden aber gezeigt.
+      const akzente = richtig && feld.value.trim().toLowerCase().normalize() !== a.loesung.toLowerCase() && ohneAkzente(a.loesung) !== a.loesung;
+      werte(richtig, a.loesung, inhalt, akzente ? `Achte auf die Schreibweise: ${a.loesung}` : "");
+    };
+    const feld = el("input", { placeholder: `auf ${daten.kurs.sprache}`, autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    inhalt.append(el("h2", { textContent: `Schreibe „${a.frage}“ auf ${daten.kurs.sprache}` }),
+      el("form", { onsubmit: (ev) => { ev.preventDefault(); if (feld.value.trim() && !feld.disabled) pruefe(); } },
         feld, el("button", { textContent: "Prüfen", className: "haupt" })));
     zeige(kopf, inhalt);
     feld.focus();
