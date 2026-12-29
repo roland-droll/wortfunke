@@ -260,6 +260,7 @@ async function startSeite() {
         startSeite();
       }) : null),
     kannSprechen() ? null : el("p", { textContent: `Aussprache: Auf diesem Gerät fehlt eine Stimme für ${daten.kurs.sprache}.` }),
+    Erkennung ? null : el("p", { textContent: "Nachsprechen: Dieser Browser hat keine Spracherkennung. Auf Android geht es mit Chrome." }),
     ...lektionen,
   );
 }
@@ -603,3 +604,11 @@ function runde(aufgaben, l) {
 
 startSeite();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+
+// Eine App, die lange im Hintergrund lag, lädt neu und holt so die neueste Version.
+// Nur auf der Startseite, damit keine Lektion verloren geht.
+let versteckt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) versteckt = Date.now();
+  else if (versteckt && Date.now() - versteckt > 10 * 60 * 1000 && app.querySelector(".lektion")) location.reload();
+});
