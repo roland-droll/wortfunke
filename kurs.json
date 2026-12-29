@@ -1,0 +1,35 @@
+{
+  "sprache": "Englisch",
+  "lektionen": [
+    {
+      "id": "begruessung",
+      "titel": "Begrüßung",
+      "woerter": [["hallo", "hello"], ["tschüss", "goodbye"], ["danke", "thank you"], ["bitte", "please"], ["ja", "yes"], ["nein", "no"]],
+      "saetze": [["Guten Morgen", "Good morning"], ["Wie geht es dir?", "How are you?"], ["Mir geht es gut", "I am fine"]]
+    },
+    {
+      "id": "familie",
+      "titel": "Familie",
+      "woerter": [["Mutter", "mother"], ["Vater", "father"], ["Schwester", "sister"], ["Bruder", "brother"], ["Kind", "child"], ["Freund", "friend"]],
+      "saetze": [["Das ist meine Mutter", "This is my mother"], ["Ich habe einen Bruder", "I have a brother"], ["Wo ist dein Vater?", "Where is your father?"]]
+    },
+    {
+      "id": "essen",
+      "titel": "Essen und Trinken",
+      "woerter": [["Wasser", "water"], ["Brot", "bread"], ["Apfel", "apple"], ["Milch", "milk"], ["Käse", "cheese"], ["Kaffee", "coffee"]],
+      "saetze": [["Ich trinke Wasser", "I drink water"], ["Er isst einen Apfel", "He eats an apple"], ["Ich möchte einen Kaffee", "I would like a coffee"]]
+    },
+    {
+      "id": "unterwegs",
+      "titel": "Unterwegs",
+      "woerter": [["Bahnhof", "station"], ["Zug", "train"], ["Fahrkarte", "ticket"], ["Straße", "street"], ["links", "left"], ["rechts", "right"]],
+      "saetze": [["Wo ist der Bahnhof?", "Where is the station?"], ["Der Zug ist spät", "The train is late"], ["Gehen Sie nach links", "Turn to the left"]]
+    },
+    {
+      "id": "arbeit",
+      "titel": "Arbeit",
+      "woerter": [["Arbeit", "work"], ["Maschine", "machine"], ["Pause", "break"], ["Schicht", "shift"], ["Werkzeug", "tool"], ["Fehler", "error"]],
+      "saetze": [["Die Maschine läuft", "The machine is running"], ["Wir machen eine Pause", "We take a break"], ["Ich brauche Hilfe", "I need help"]]
+    }
+  ]
+}
