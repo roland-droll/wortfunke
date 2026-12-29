@@ -39,3 +39,5 @@ li.fehlt { opacity: .5; }
 .karte p { margin: 6px 0; }
 .klein-karte { padding: 10px 16px; }
 .klein-karte strong { font-size: 20px; }
+.gehoert { min-height: 1.4em; font-size: 16px; }
+.gehoert:empty { display: none; }

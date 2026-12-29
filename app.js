@@ -12,7 +12,10 @@ function el(tag, eigenschaften = {}, ...kinder) {
   return e;
 }
 const knopf = (text, onclick, klasse = "") => el("button", { type: "button", textContent: text, onclick, className: klasse });
-const zeige = (...kinder) => app.replaceChildren(...kinder.filter((k) => k !== null));
+const zeige = (...kinder) => {
+  laufend?.e.abort(); // Aufnahme gehört zur alten Seite
+  app.replaceChildren(...kinder.filter((k) => k !== null));
+};
 const mische = (liste) => {
   const a = [...liste];
   for (let i = a.length - 1; i > 0; i--) {
@@ -25,8 +28,8 @@ const mische = (liste) => {
 // Der Fortschritt bleibt nur auf diesem Gerät (localStorage).
 function lies() {
   // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler,
-  // blitz: Rekord der Blitzrunde
-  const leer = { punkte: 0, fertig: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, ton: true };
+  // blitz: Rekord der Blitzrunde, gesprochen: richtig Nachgesprochenes, mikro: Hinweis bestätigt
+  const leer = { punkte: 0, fertig: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, ton: true };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
     if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
@@ -87,6 +90,7 @@ function abzeichen(s) {
     ["🌟", "Monatsheld", "30 Tage in Folge gelernt", tage >= 30],
     ["🔁", "Aus Fehlern gelernt", "10 Fehler erfolgreich wiederholt", s.geuebt >= 10],
     ["⚡", "Blitzmerker", "20 Richtige in einer Blitzrunde", s.blitz >= 20],
+    ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
     ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
   ].map(([bild, titel, text, da]) => ({ bild, titel, text, da }));
@@ -107,6 +111,7 @@ function kannSprechen() {
 
 function sprich(text) {
   if (!kannSprechen()) return;
+  laufend?.e.abort();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = sprachCode();
   const liste = stimmen();
@@ -115,6 +120,104 @@ function sprich(text) {
   u.rate = 0.9;
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
+}
+
+// --- Nachsprechen: Spracherkennung des Browsers, immer freiwillig ---
+const Erkennung = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+let laufend = null; // aktive Aufnahme
+
+// Die Erkennung schreibt Zahlen, Kurzformen und gleich klingende Wörter oft anders.
+const ZAHLEN = { one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, thirty: 30, hundred: 100 };
+const GLEICH_KLINGEND = { know: "no", write: "right", read: "red", meet: "meat", weak: "week", son: "sun", blew: "blue", brake: "break", tire: "tyre", color: "colour", i: "eye", goodbye: "bye", mum: "mom" };
+function hoerForm(text) {
+  return text.toLowerCase().replace(/[’`]/g, "'")
+    .replace(/€\s?(\d+)/g, "$1 euros").replace(/(\d+)\s?€/g, "$1 euros").replace(/(\d+):00/g, "$1 o'clock")
+    .replace(/o'clock/g, "oclock").replace(/can't/g, "can not").replace(/n't\b/g, " not").replace(/'m\b/g, " am")
+    .replace(/'re\b/g, " are").replace(/'ll\b/g, " will").replace(/'ve\b/g, " have").replace(/'d\b/g, " would").replace(/'s\b/g, " is")
+    .replace(/good bye/g, "goodbye").replace(/\b(?:one|a|1) hundred\b/g, "hundred")
+    .replace(/[^a-z0-9 ]/g, " ").split(" ").filter(Boolean)
+    .map((w) => String(ZAHLEN[w] ?? GLEICH_KLINGEND[w] ?? w));
+}
+
+// Anteil der Zielwörter, die in richtiger Reihenfolge gehört wurden (0 bis 1).
+function trefferquote(ziel, gehoert) {
+  const a = hoerForm(ziel);
+  const b = hoerForm(gehoert);
+  let zeile = new Array(b.length + 1).fill(0);
+  for (const wort of a) {
+    const neu = [0];
+    b.forEach((w, j) => neu.push(w === wort ? zeile[j] + 1 : Math.max(zeile[j + 1], neu[j])));
+    zeile = neu;
+  }
+  return zeile[b.length] / Math.max(a.length, b.length);
+}
+
+const MIKRO_FEHLER = {
+  "not-allowed": "Das Mikrofon ist nicht erlaubt. Du kannst es in den Browser-Einstellungen für diese Seite freigeben.",
+  "service-not-allowed": "Die Spracherkennung ist auf diesem Gerät nicht erlaubt.",
+  "audio-capture": "Kein Mikrofon gefunden.",
+  network: "Die Spracherkennung braucht Internet.",
+  "language-not-supported": "Die Spracherkennung kann diese Sprache hier nicht.",
+};
+
+// Taste zum Nachsprechen samt Ergebniszeile, oder null, wenn der Browser es nicht kann.
+function nachsprechen(text) {
+  if (!Erkennung) return null;
+  const NORMAL = "🎤 Nachsprechen";
+  const meldung = el("p", { className: "gehoert" });
+  meldung.setAttribute("role", "status");
+  const taste = knopf(NORMAL, () => {
+    if (laufend?.taste === taste) return laufend.e.stop();
+    if (lies().mikro) return hoereZu();
+    meldung.replaceChildren(
+      "Zum Erkennen schickt dein Browser die Aufnahme meist an seinen Anbieter, z. B. Google oder Apple. Wortfunke speichert sie nicht.",
+      knopf("Einverstanden, los", () => {
+        try { aendere((s) => (s.mikro = true)); } catch { /* fragt dann eben wieder */ }
+        hoereZu();
+      }, "haupt"));
+  });
+
+  function hoereZu() {
+    window.speechSynthesis?.cancel(); // sonst hört das Mikrofon die Vorlesestimme
+    laufend?.e.abort();
+    const e = new Erkennung();
+    let antwort = "Ich habe nichts gehört. Versuch es noch einmal.";
+    e.lang = sprachCode();
+    e.maxAlternatives = 5;
+    e.onresult = (ev) => (antwort = bewerte([...ev.results[0]].map((x) => x.transcript)));
+    e.onerror = (ev) => {
+      if (ev.error === "aborted") antwort = "";
+      else if (ev.error !== "no-speech") antwort = MIKRO_FEHLER[ev.error] ?? "Die Spracherkennung hat nicht geklappt.";
+    };
+    e.onend = () => {
+      if (laufend?.e === e) laufend = null;
+      taste.textContent = NORMAL;
+      taste.classList.remove("aktiv");
+      meldung.textContent = antwort;
+    };
+    try {
+      e.start();
+    } catch {
+      meldung.textContent = "Die Spracherkennung hat nicht geklappt.";
+      return;
+    }
+    laufend = { e, taste };
+    taste.textContent = "🔴 Sprich jetzt …";
+    taste.classList.add("aktiv");
+    meldung.textContent = "";
+  }
+
+  function bewerte(varianten) {
+    const beste = varianten.reduce((a, b) => (trefferquote(text, b) > trefferquote(text, a) ? b : a));
+    const quote = trefferquote(text, beste);
+    if (quote === 1) {
+      try { aendere((s) => s.gesprochen++); } catch { /* zählt dann nicht mit */ }
+      return "👏 Sehr gut gesprochen!";
+    }
+    return `${quote >= 0.7 ? "👍 Fast perfekt." : "Noch nicht ganz."} Verstanden wurde: „${beste.trim()}“`;
+  }
+
+  return el("div", {}, taste, meldung);
 }
 
 async function startSeite() {
@@ -309,7 +412,8 @@ function kennenlernen(l, i = 0) {
       el("div", { className: "karte" },
         el("strong", { textContent: en }),
         el("p", { textContent: de }),
-        kannSprechen() ? knopf("🔊 Anhören", () => sprich(en)) : null),
+        kannSprechen() ? knopf("🔊 Anhören", () => sprich(en)) : null,
+        nachsprechen(en)),
       weiter, zurueck, direkt);
     weiter.focus();
     if (lies().ton) sprich(en);
@@ -319,7 +423,8 @@ function kennenlernen(l, i = 0) {
     ...l.saetze.map(([de, en]) => el("div", { className: "karte klein-karte" },
       el("strong", { textContent: en }),
       el("p", { textContent: de }),
-      kannSprechen() ? knopf("🔊 Anhören", () => sprich(en)) : null)),
+      kannSprechen() ? knopf("🔊 Anhören", () => sprich(en)) : null,
+        nachsprechen(en))),
     knopf("Los geht’s", () => abfrage(l), "haupt"), zurueck);
   window.scrollTo(0, 0);
 }
@@ -358,7 +463,8 @@ function runde(aufgaben, l) {
     const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
     inhalt.append(el("div", { className: richtig ? "richtig" : "falsch" },
       el("p", { textContent: (richtig ? "Richtig! " : "Leider falsch. Richtig: ") + (a.erklaerung ?? (richtig ? "" : loesung)) }),
-      loesung && kannSprechen() ? knopf(`🔊 ${loesung}`, () => sprich(loesung)) : null, weiter));
+      loesung && kannSprechen() ? knopf(`🔊 ${loesung}`, () => sprich(loesung)) : null,
+      loesung ? nachsprechen(loesung) : null, weiter));
     weiter.focus();
     if (loesung && lies().ton) sprich(loesung);
   }
