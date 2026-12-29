@@ -5,6 +5,8 @@ let daten = null; // Kurs, Herzen und Stand
 const HERZEN = 5;
 const SCHLUESSEL = "wortfunke";
 // Weitere Sprache: Kursdatei anlegen, hier und in sw.js eintragen. Kennungen der Lektionen müssen einmalig sein.
+// Bei Änderungen, die zusammengehören, hier und in den Kursdateien („fassung“) hochzählen.
+const FASSUNG = 1;
 const KURSE = {
   en: { name: "Englisch", datei: "kurs.json" },
   es: { name: "Spanisch", datei: "kurs-es.json" },
@@ -300,6 +302,8 @@ async function startSeite() {
     el("h1", { textContent: "Wortfunke" }),
     el("h2", { textContent: daten.kurs.sprache }),
     knopf("🌍 Sprache wechseln", sprachSeite, "leise"),
+    // Neue Lektionen, aber noch das alte Programm: neu laden holt den Rest nach.
+    (daten.kurs.fassung ?? 0) > FASSUNG ? knopf("🔄 Neue Version da: hier tippen", () => location.reload(), "haupt") : null,
     el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
     el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute hast du noch nicht gelernt." }),
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
@@ -376,11 +380,13 @@ function sprechblase(verlauf, [de, ziel], klasse, verdeckt = false) {
   if (lies().ton) sprich(ziel);
 }
 
-// Kommt eines der Stichwörter vor? „wort*“ passt auf den Wortanfang, „*“ auf jede Antwort.
+// Kommt eines der Stichwörter vor? „wort*“ passt auf den Wortanfang, „*“ auf jede Antwort,
+// „!wort“ schließt die Antwort aus.
 function hatStichwort(text, stichwoerter) {
   const form = (t) => hoerForm(t, false).join(" ");
   const t = ` ${form(text)} `;
-  return stichwoerter.some((w) => (w === "*" ? t.trim() !== "" : t.includes(` ${form(w)}${w.endsWith("*") ? "" : " "}`)));
+  const drin = (w) => (w === "*" ? t.trim() !== "" : t.includes(` ${form(w)}${w.endsWith("*") ? "" : " "}`));
+  return !stichwoerter.some((w) => w[0] === "!" && drin(w.slice(1))) && stichwoerter.some((w) => w[0] !== "!" && drin(w));
 }
 
 // Freies Sprechen: Die Antwort ist beliebig, geprüft werden nur Stichwörter. Ganz ohne KI.
@@ -615,10 +621,15 @@ const ordenZeile = (o) => el("li", { className: o.da ? "" : "fehlt" },
 const schluessel = (l, de) => `${l.id}|${de}`;
 const satzAufgabe = (l) => ([de, en]) => ({ art: "satz", frage: de, loesung: en, merke: schluessel(l, de) });
 const tippAufgabe = (l) => ([de, en]) => ({ art: "tippen", frage: de, loesung: en, merke: schluessel(l, de) });
+// Lücke im Satz mit drei Möglichkeiten; die erste in der Kursdatei ist richtig.
+const lueckenAufgabe = (l) => (x) => ({
+  art: "luecke", frage: x.satz, de: x.de, luecke: x.optionen[0], optionen: mische(x.optionen),
+  loesung: x.satz.replace("___", x.optionen[0]), warum: x.warum, merke: schluessel(l, x.satz),
+});
 
 // Gemerkte Fehler als Aufgaben; was es im Kurs nicht mehr gibt, fällt weg.
 const fehlerAufgaben = (s) => daten.kurs.lektionen.flatMap((l) =>
-  [...l.woerter.map(tippAufgabe(l)), ...l.saetze.map(satzAufgabe(l))]).filter((a) => s.falsch.includes(a.merke));
+  [...l.woerter.map(tippAufgabe(l)), ...l.saetze.map(satzAufgabe(l)), ...(l.luecken ?? []).map(lueckenAufgabe(l))]).filter((a) => s.falsch.includes(a.merke));
 
 // Ein Wort verstehen und einen Satz nach Gehör legen.
 const hoerAufgaben = (l, [wDe, wEn], [sDe, sEn]) => [
@@ -635,6 +646,18 @@ function baueAufgaben(l) {
   const saetze = mische(l.saetze);
   const gross = woerter.length >= 10; // dann kommt jedes Wort genau einmal in Auswahl, Tippen oder Paaren dran
   const n = gross ? 4 : 3;
+  // Lektionen mit Lückensätzen üben vor allem die Regel, Wörter nur kurz.
+  if (l.luecken) {
+    const luecken = mische(l.luecken).map(lueckenAufgabe(l));
+    return [
+      { art: "paare", paare: woerter.slice(0, 4) },
+      ...luecken.slice(0, 3),
+      ...woerter.slice(4, 6).map(tippAufgabe(l)),
+      ...luecken.slice(3),
+      ...saetze.slice(0, 2).map(satzAufgabe(l)),
+      ...(lies().ton && kannSprechen() ? hoerAufgaben(l, woerter[0], saetze.at(-1)) : []),
+    ];
+  }
   return [
     ...woerter.slice(0, n).map(([de, en]) => ({
       art: "wahl", frage: de, loesung: en, merke: schluessel(l, de),
@@ -786,7 +809,7 @@ function runde(aufgaben, l) {
       knopf("✕", startSeite, "klein"),
       el("progress", { max: gesamt, value: geschafft }),
       el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : "🔁" }));
-    ({ wahl, paare, satz, tippen, hoerWahl, hoerSatz })[a.art](a, kopf);
+    ({ wahl, luecke, paare, satz, tippen, hoerWahl, hoerSatz })[a.art](a, kopf);
   }
 
   // Zeigt das Ergebnis; falsche Aufgaben kommen am Ende noch einmal.
@@ -803,6 +826,7 @@ function runde(aufgaben, l) {
     const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
     inhalt.append(el("div", { className: richtig ? "richtig" : "falsch" },
       el("p", { textContent: (richtig ? "Richtig! " : "Leider falsch. Richtig: ") + (a.erklaerung ?? (richtig ? hinweis : loesung)) }),
+      a.warum ? el("p", { textContent: `💡 ${a.warum}` }) : null,
       loesung && kannSprechen() ? knopf(`🔊 ${loesung}`, () => sprich(loesung)) : null,
       loesung ? nachsprechen(loesung) : null, weiter));
     weiter.focus();
@@ -827,6 +851,14 @@ function runde(aufgaben, l) {
     const inhalt = el("section");
     inhalt.append(el("h2", { textContent: `Was heißt „${a.frage}“?` }),
       ...a.optionen.map((o) => knopf(o, () => werte(o === a.loesung, a.loesung, inhalt))));
+    zeige(kopf, inhalt);
+  }
+
+  function luecke(a, kopf) {
+    const inhalt = el("section");
+    inhalt.append(el("h2", { textContent: "Was passt in die Lücke?" }),
+      el("p", { className: "lueckensatz", textContent: a.frage }), el("p", { textContent: `(${a.de})` }),
+      ...a.optionen.map((o) => knopf(o, () => werte(o === a.luecke, a.loesung, inhalt))));
     zeige(kopf, inhalt);
   }
 
