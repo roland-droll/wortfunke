@@ -48,3 +48,5 @@ li.fehlt { opacity: .5; }
 .blase.ich { align-self: flex-end; border-bottom-right-radius: 2px; background: #e7e0ff; color: #211a36; }
 .breit { flex: 1; }
 textarea { font-size: 13px; overflow-wrap: anywhere; }
+.stufe2 { border-color: #d9a400; }
+.stufe3 { border-color: #c2410c; }

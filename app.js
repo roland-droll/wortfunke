@@ -8,6 +8,8 @@ const SCHLUESSEL = "wortfunke";
 const KURSE = {
   en: { name: "Englisch", datei: "kurs.json" },
   es: { name: "Spanisch", datei: "kurs-es.json" },
+  fr: { name: "Französisch", datei: "kurs-fr.json" },
+  it: { name: "Italienisch", datei: "kurs-it.json" },
 };
 
 // Baut ein Element. Texte werden nie als HTML eingesetzt.
@@ -97,6 +99,8 @@ function abzeichen(s) {
     ["🔁", "Aus Fehlern gelernt", "10 Fehler erfolgreich wiederholt", s.geuebt >= 10],
     ["⚡", "Blitzmerker", "20 Richtige in einer Blitzrunde", s.blitz >= 20],
     ["💬", "Gesprächig", "3 Dialoge geschafft", s.dialoge.length >= 3],
+    ["🗣️", "Plaudertasche", "20 Dialoge geschafft", s.dialoge.length >= 20],
+    ["🎓", "Für Erfahrene", "Einen Dialog der höchsten Stufe geschafft", s.dialoge.some((id) => /(^|-)s3-/.test(id))],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
     ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
@@ -136,14 +140,22 @@ let laufend = null; // aktive Aufnahme
 // Die Erkennung schreibt Zahlen, Kurzformen und gleich klingende Wörter oft anders.
 const ENGLISCH = { one: 1, two: 2, to: 2, too: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, thirty: 30, hundred: 100,
   know: "no", write: "right", read: "red", meet: "meat", weak: "week", son: "sun", blew: "blue", brake: "break", tire: "tyre", color: "colour", i: "eye", goodbye: "bye", mum: "mom" };
-const SPANISCH = { uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, treinta: 30, cien: 100, ana: "anna" };
-const ohneAkzente = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const WORTFORMEN = {
+  en: ENGLISCH,
+  es: { uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12, veinte: 20, treinta: 30, cuarenta: 40, cien: 100, ana: "anna" },
+  fr: { un: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12, vingt: 20, trente: 30, quarante: 40, cent: 100 },
+  it: { uno: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12, venti: 20, trenta: 30, trent: 30, quaranta: 40, cento: 100 },
+};
+const ohneAkzente = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/œ/g, "oe");
 function hoerForm(text) {
   const t = ohneAkzente(text.toLowerCase()).replace(/[’`]/g, "'")
     .replace(/€\s?(\d+)/g, "$1 euros").replace(/(\d+)\s?€/g, "$1 euros");
-  const spanisch = sprachCode().startsWith("es");
-  const woerter = spanisch ? SPANISCH : ENGLISCH;
-  return (spanisch ? t.replace(/(\d+):00/g, "$1") : englischeForm(t))
+  const code = sprachCode().slice(0, 2);
+  const woerter = WORTFORMEN[code] ?? {};
+  const form = code === "en" ? englischeForm(t)
+    : code === "fr" ? t.replace(/(\d+)\s?h(?:eures?)?\b(?:\s?00)?/g, "$1 heures").replace(/(\d+):00/g, "$1 heures")
+    : t.replace(/(\d+):00/g, "$1");
+  return form.replace(/\beuros\b/g, "euro")
     .replace(/[^a-z0-9 ]/g, " ").split(" ").filter(Boolean)
     .map((w) => String(woerter[w] ?? w));
 }
@@ -257,12 +269,8 @@ async function startSeite() {
     const offen = fertig || !vorher || s.fertig.includes(vorher.id);
     const b = knopf((fertig ? "✓ " : offen ? "▶ " : "🔒 ") + l.titel, () => lektion(l), "lektion" + (fertig ? " fertig" : ""));
     b.disabled = !offen;
-    const dialoge = (daten.kurs.dialoge ?? []).filter((d) => d.nach === l.id).map((d) => {
-      const da = s.dialoge.includes(d.id);
-      const k = knopf(`${fertig ? (da ? "✓ " : "") + "💬" : "🔒"} Dialog: ${d.titel}`, () => dialog(d), "dialog" + (da ? " fertig" : ""));
-      k.disabled = !fertig;
-      return k;
-    });
+    const dialoge = (daten.kurs.dialoge ?? []).filter((d) => d.nach === l.id).map((d) => dialogKnopf(d, s, fertig));
+    if (l.kapitel && l.kapitel !== daten.kurs.lektionen[i + 1]?.kapitel) dialoge.push(...stufenDialoge(l.kapitel, s));
     return [l.kapitel && l.kapitel !== vorher?.kapitel ? el("h3", { textContent: l.kapitel }) : null, b, ...dialoge].filter(Boolean);
   });
   zeige(
@@ -306,40 +314,86 @@ function sprachSeite() {
   );
 }
 
-// Gespräch: Das Gegenüber spricht, man wählt die passende Antwort. Fehler kosten nichts.
+// Wörter eines Satzes zum Antippen; sie wandern zwischen Vorrat und Ablage.
+function bausteine(satz) {
+  const ablage = el("div", { className: "ablage" });
+  const vorrat = el("div", { className: "vorrat" });
+  for (const wort of mische(satz.split(" "))) {
+    const b = knopf(wort, () => (b.parentNode === vorrat ? ablage : vorrat).append(b), "wort");
+    vorrat.append(b);
+  }
+  return { ablage, vorrat, antwortText: () => [...ablage.children].map((b) => b.textContent).join(" ") };
+}
+
+const STUFEN = { 1: "", 2: "Fortgeschritten: ", 3: "Erfahren: " };
+
+function dialogKnopf(d, s, offen) {
+  const da = s.dialoge.includes(d.id);
+  const k = knopf(`${offen ? (da ? "✓ " : "") + "💬" : "🔒"} ${STUFEN[d.stufe ?? 1] || "Dialog: "}${d.titel}`, () => dialog(d),
+    `dialog stufe${d.stufe ?? 1}` + (da ? " fertig" : ""));
+  k.disabled = !offen;
+  return k;
+}
+
+// Dialoge der höheren Stufen am Kapitelende: Stufe 2 nach allen Lektionen, Stufe 3 nach Stufe 2.
+function stufenDialoge(kapitel, s) {
+  const alle = (daten.kurs.dialoge ?? []).filter((d) => d.kapitel === kapitel);
+  const lektionen = daten.kurs.lektionen.filter((l) => l.kapitel === kapitel).every((l) => s.fertig.includes(l.id));
+  return alle.map((d) => dialogKnopf(d, s, lektionen && alle.every((x) => x.stufe >= d.stufe || s.dialoge.includes(x.id))));
+}
+
+// Gespräch in drei Stufen. Fehler kosten nichts.
+// 1: Antwort wählen. 2: wie 1, aber die Übersetzung des Gegenübers erst nach Antippen. 3: Antwort selbst zusammensetzen.
 function dialog(d) {
   const hatte = erreicht();
   const verlauf = el("div", { className: "verlauf" });
   const unten = el("section");
   const eigene = d.zeilen.filter((_, i) => i % 2).map((z) => z[1]);
+  const stufe = d.stufe ?? 1;
   const blase = ([de, ziel], klasse) => {
-    verlauf.append(el("button", { type: "button", className: "blase " + klasse, onclick: () => sprich(ziel) },
-      el("strong", { textContent: ziel }), el("br"), el("small", { textContent: de })));
+    const klein = el("small", { textContent: stufe > 1 && klasse === "andere" ? "Antippen für die Übersetzung" : de });
+    verlauf.append(el("button", { type: "button", className: "blase " + klasse, onclick: () => { klein.textContent = de; sprich(ziel); } },
+      el("strong", { textContent: ziel }), el("br"), klein));
     if (lies().ton) sprich(ziel);
   };
+
+  const auswahl = (ziel, richtig) => mische([ziel, ...mische(eigene.filter((x) => x !== ziel)).slice(0, 2)]).map((o) => knopf(o, (ev) => {
+    if (o === ziel) return richtig();
+    ev.currentTarget.classList.add("daneben");
+    ev.currentTarget.disabled = true;
+  }));
+
+  // Nach zwei Fehlversuchen steht die Lösung dabei.
+  function selbstBauen(ziel, richtig) {
+    const { ablage, vorrat, antwortText } = bausteine(ziel);
+    const meldung = el("p");
+    meldung.setAttribute("role", "status");
+    let versuche = 0;
+    return [ablage, vorrat, meldung, knopf("Prüfen", () => {
+      if (!antwortText()) return;
+      if (gleich(antwortText(), ziel)) return richtig();
+      meldung.textContent = ++versuche < 2 ? "Noch nicht richtig. Versuch es noch einmal." : `So heißt es: ${ziel}`;
+    }, "haupt")];
+  }
 
   function schritt(i) {
     if (i >= d.zeilen.length) return fertig();
     const [de, ziel] = d.zeilen[i + 1];
     blase(d.zeilen[i], "andere");
-    const optionen = mische([ziel, ...mische(eigene.filter((x) => x !== ziel)).slice(0, 2)]);
-    unten.replaceChildren(el("h3", { textContent: `Antworte: „${de}“` }), ...optionen.map((o) => knopf(o, (ev) => {
-      if (o !== ziel) {
-        ev.currentTarget.classList.add("daneben");
-        ev.currentTarget.disabled = true;
-        return;
-      }
+    const richtig = () => {
       blase([de, ziel], "ich");
       const weiter = knopf("Weiter", () => schritt(i + 2), "haupt");
       unten.replaceChildren(...[nachsprechen(ziel), weiter].filter(Boolean));
       weiter.focus();
-    })));
+      unten.scrollIntoView({ block: "end" });
+    };
+    unten.replaceChildren(el("h3", { textContent: `Antworte: „${de}“` }), ...(stufe === 3 ? selbstBauen(ziel, richtig) : auswahl(ziel, richtig)));
     unten.scrollIntoView({ block: "end" });
   }
 
   function fertig() {
     abschluss({
-      punkte: lies().dialoge.includes(d.id) ? 5 : 10,
+      punkte: lies().dialoge.includes(d.id) ? 5 : 5 + 5 * stufe,
       hatte,
       titel: "💬 Gespräch geschafft!",
       text: "",
@@ -482,7 +536,7 @@ function baueAufgaben(l) {
 }
 
 const gleich = (a, b) => {
-  const norm = (t) => ohneAkzente(t.toLowerCase()).replace(/[.,!?¿¡]/g, "").replace(/\s+/g, " ").trim();
+  const norm = (t) => ohneAkzente(t.toLowerCase()).replace(/[’‘`´]/g, "'").replace(/-/g, " ").replace(/[.,!?¿¡]/g, "").replace(/\s+/g, " ").trim();
   return norm(a) === norm(b);
 };
 
@@ -709,15 +763,10 @@ function runde(aufgaben, l) {
 
   function satzbau(a, kopf, oben) {
     const inhalt = el("section");
-    const ablage = el("div", { className: "ablage" });
-    const vorrat = el("div", { className: "vorrat" });
-    for (const wort of mische(a.loesung.split(" "))) {
-      const b = knopf(wort, () => (b.parentNode === vorrat ? ablage : vorrat).append(b), "wort");
-      vorrat.append(b);
-    }
+    const { ablage, vorrat, antwortText } = bausteine(a.loesung);
     const pruefen = knopf("Prüfen", () => {
-      if (!ablage.children.length) return;
-      const antwort = [...ablage.children].map((b) => b.textContent).join(" ");
+      const antwort = antwortText();
+      if (!antwort) return;
       werte(gleich(antwort, a.loesung), a.loesung, inhalt);
     }, "haupt");
     inhalt.append(...oben, ablage, vorrat, pruefen);
