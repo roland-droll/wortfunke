@@ -38,8 +38,9 @@ const mische = (liste) => {
 function lies() {
   // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler,
   // blitz: Rekord der Blitzrunde, gesprochen: richtig Nachgesprochenes, mikro: Hinweis bestätigt,
+  // plan: Wiederholungsplan je Lektion, siehe planEintrag,
   // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
-  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true };
+  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {} };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
     if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
@@ -105,9 +106,57 @@ function abzeichen(s) {
     ["🎓", "Für Erfahrene", "Einen Dialog der höchsten Stufe geschafft", s.dialoge.some((id) => /(^|-)s3-/.test(id))],
     ["🎙️", "Frei heraus", "Ein freies Gespräch geführt", s.frei.length >= 1],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
+    ["🧠", "Langzeitgedächtnis", "50 Wörter über Wochen behalten", Object.values(s.plan).flat().filter((x) => planStufe(x) >= 4).length >= 50],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
     ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
   ].map(([bild, titel, text, da]) => ({ bild, titel, text, da }));
+}
+
+// --- Wiederholen nach Plan: Wer ein Wort weiß, sieht es nach immer längeren Abständen wieder ---
+const ABSTAENDE = [1, 3, 7, 14, 30, 60, 120]; // Tage bis zur nächsten Abfrage, je Stufe
+const PLAN_RUNDE = 15; // Wörter je Runde
+// Fortlaufende Nummer des heutigen Tages in Ortszeit.
+function tagNr() {
+  const d = new Date();
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+}
+// Ein Eintrag je Wort, in der Reihenfolge der Kursdatei: Tag der Fälligkeit * 10 + Stufe. So bleibt die Sicherung kurz.
+const planEintrag = (stufe, tag) => tag * 10 + stufe;
+const planStufe = (x) => x % 10;
+const planTag = (x) => Math.floor(x / 10);
+
+// Wörter geschaffter Lektionen, die noch keinen Eintrag haben (alter Spielstand), auf die nächsten Tage verteilen.
+function planeFehlende() {
+  const s = lies();
+  let n = 0;
+  for (const l of daten.kurs.lektionen) {
+    if (!s.fertig.includes(l.id)) continue;
+    const alt = s.plan[l.id] ?? [];
+    s.plan[l.id] = l.woerter.map((_, i) => alt[i] ?? planEintrag(0, tagNr() + Math.floor(n++ / PLAN_RUNDE)));
+  }
+  if (n) try { aendere((x) => (x.plan = s.plan)); } catch { /* plant beim nächsten Mal */ }
+}
+
+// Alle geplanten Wörter dieser Sprache, das am längsten fällige zuerst.
+const geplant = (s) => daten.kurs.lektionen.flatMap((l) => (s.plan[l.id] ?? []).slice(0, l.woerter.length)
+  .map((x, i) => ({ l, i, stufe: planStufe(x), tag: planTag(x) }))).sort((a, b) => a.tag - b.tag);
+
+// Anfangs zum Auswählen, ab der dritten Stufe zum Eintippen.
+function wiederholen() {
+  const heute = tagNr();
+  const faellig = geplant(lies()).filter((w) => w.tag <= heute).slice(0, PLAN_RUNDE);
+  runde(mische(faellig).map(({ l, i, stufe }) => {
+    const wort = l.woerter[i];
+    return { ...(stufe < 2 ? wahlAufgabe(l)(wort) : tippAufgabe(l)(wort)), merke: null, plan: { id: l.id, i, stufe } };
+  }), null, { bild: "🗓️", punkte: faellig.length });
+}
+
+// Nur die erste Antwort zählt: gewusst eine Stufe höher, sonst morgen wieder von vorn.
+function merkePlan({ id, i, stufe }, richtig) {
+  const neu = richtig ? Math.min(stufe + 1, ABSTAENDE.length - 1) : 0;
+  try {
+    aendere((s) => (s.plan[id][i] = planEintrag(neu, tagNr() + ABSTAENDE[neu])));
+  } catch { /* bleibt dann fällig */ }
 }
 
 // --- Aussprache über die Stimme des Geräts ---
@@ -266,8 +315,12 @@ async function startSeite() {
       return zeige(el("p", { textContent: "Lektionen konnten nicht geladen werden." }), knopf("Neu versuchen", startSeite), knopf("Sprache wählen", sprachSeite));
     }
   }
+  planeFehlende();
   const s = lies();
   const heute = s.tage.includes(tagText(new Date()));
+  const plan = geplant(s);
+  const faellig = plan.filter((w) => w.tag <= tagNr()).length;
+  const tageBis = plan.length ? plan[0].tag - tagNr() : 0;
   const offeneFehler = fehlerAufgaben(s);
   const orden = abzeichen(s);
   const gruppen = new Map(); // Kapitel -> Tasten
@@ -306,6 +359,8 @@ async function startSeite() {
     (daten.kurs.fassung ?? 0) > FASSUNG ? knopf("🔄 Neue Version da: hier tippen", () => location.reload(), "haupt") : null,
     el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
     el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute hast du noch nicht gelernt." }),
+    faellig ? knopf(`🗓️ Wiederholen (${faellig})`, wiederholen, "haupt") : null,
+    plan.length && !faellig ? el("p", { textContent: `🗓️ Nächste Wiederholung: ${tageBis === 1 ? "morgen" : `in ${tageBis} Tagen`}` }) : null,
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
     s.fertig.length ? knopf(`⚡ Blitzrunde${s.blitz ? ` · Rekord ${s.blitz}` : ""}`, blitzrunde) : null,
     el("nav", {},
@@ -565,6 +620,7 @@ function ausCode(text) {
     return {
       punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen),
       fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), falsch: texte(o.falsch),
+      plan: Object.fromEntries(Object.entries(o.plan ?? {}).filter(([, x]) => Array.isArray(x) && x.every((n) => zahl(n) > 0 && planStufe(n) < ABSTAENDE.length))),
       tage: texte(o.tage).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
       sprache: Object.hasOwn(KURSE, o.sprache) ? o.sprache : "en",
     };
@@ -621,6 +677,10 @@ const ordenZeile = (o) => el("li", { className: o.da ? "" : "fehlt" },
 const schluessel = (l, de) => `${l.id}|${de}`;
 const satzAufgabe = (l) => ([de, en]) => ({ art: "satz", frage: de, loesung: en, merke: schluessel(l, de) });
 const tippAufgabe = (l) => ([de, en]) => ({ art: "tippen", frage: de, loesung: en, merke: schluessel(l, de) });
+const wahlAufgabe = (l) => ([de, en]) => ({
+  art: "wahl", frage: de, loesung: en, merke: schluessel(l, de),
+  optionen: mische([en, ...mische(l.woerter.filter((w) => w[1] !== en)).slice(0, 2).map((w) => w[1])]),
+});
 // Lücke im Satz mit drei Möglichkeiten; die erste in der Kursdatei ist richtig.
 const lueckenAufgabe = (l) => (x) => ({
   art: "luecke", frage: x.satz, de: x.de, luecke: x.optionen[0], optionen: mische(x.optionen),
@@ -659,10 +719,7 @@ function baueAufgaben(l) {
     ];
   }
   return [
-    ...woerter.slice(0, n).map(([de, en]) => ({
-      art: "wahl", frage: de, loesung: en, merke: schluessel(l, de),
-      optionen: mische([en, ...mische(l.woerter.filter((w) => w[1] !== en)).slice(0, 2).map((w) => w[1])]),
-    })),
+    ...woerter.slice(0, n).map(wahlAufgabe(l)),
     { art: "paare", paare: gross ? woerter.slice(6, 10) : mische(l.woerter).slice(0, 4) },
     ...saetze.slice(0, (l.stufe ?? 1) + 1).map(satzAufgabe(l)),
     ...woerter.slice(n, n + 2).map(tippAufgabe(l)),
@@ -794,8 +851,8 @@ function kennenlernen(l, i = 0) {
 
 const uebung = () => runde(mische(fehlerAufgaben(lies())).slice(0, 8), null);
 
-// Spielt Aufgaben durch. Ohne Lektion ist es eine Fehler-Übung: keine Herzen, 5 Punkte.
-function runde(aufgaben, l) {
+// Spielt Aufgaben durch. Ohne Lektion ist es eine Übung (Fehler oder Wiederholung): ohne Herzen.
+function runde(aufgaben, l, { bild = "🔁", punkte = 5 } = {}) {
   const gesamt = aufgaben.length;
   let geschafft = 0;
   let fehler = 0;
@@ -808,7 +865,7 @@ function runde(aufgaben, l) {
     const kopf = el("header", {},
       knopf("✕", startSeite, "klein"),
       el("progress", { max: gesamt, value: geschafft }),
-      el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : "🔁" }));
+      el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : bild }));
     ({ wahl, luecke, paare, satz, tippen, hoerWahl, hoerSatz })[a.art](a, kopf);
   }
 
@@ -821,6 +878,8 @@ function runde(aufgaben, l) {
       aufgaben.push(a);
       danebenGewesen.add(a.merke);
     }
+    if (a.plan) merkePlan(a.plan, richtig);
+    a.plan = null; // Wiederkehrende Aufgaben derselben Runde zählen nicht mehr
     merkeErgebnis(a, richtig);
     inhalt.querySelectorAll("button, input").forEach((e) => (e.disabled = true));
     const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
@@ -954,13 +1013,14 @@ function runde(aufgaben, l) {
 
   function ende() {
     abschluss({
-      punkte: l ? 10 + daten.herzen - fehler : 5,
+      punkte: l ? 10 + daten.herzen - fehler : punkte,
       hatte,
       titel: "🎉 Geschafft!",
       text: l && fehler ? "Deine Fehler findest du auf der Startseite unter „Fehler üben“." : "",
       wie: (s) => {
         if (l && !s.fertig.includes(l.id)) s.fertig.push(l.id);
         if (l && !fehler) s.perfekt++;
+        if (l) s.plan[l.id] ??= l.woerter.map(() => planEintrag(0, tagNr() + 1));
       },
     });
   }
