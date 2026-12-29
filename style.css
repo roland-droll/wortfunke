@@ -31,3 +31,6 @@ ul { list-style: none; padding: 0; text-align: left; }
 li { display: flex; align-items: center; gap: 14px; padding: 10px 4px; border-bottom: 1px solid var(--rand); }
 li .bild { font-size: 30px; }
 li.fehlt { opacity: .5; }
+.leise { border: 0; background: none; text-decoration: underline; }
+.treffer:disabled { opacity: 1; background: #c9f2d5; color: #111; }
+.daneben:disabled { opacity: 1; background: #ffd4d4; color: #111; }

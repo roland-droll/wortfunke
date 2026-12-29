@@ -24,8 +24,9 @@ const mische = (liste) => {
 
 // Der Fortschritt bleibt nur auf diesem Gerät (localStorage).
 function lies() {
-  // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler
-  const leer = { punkte: 0, fertig: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, ton: true };
+  // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler,
+  // blitz: Rekord der Blitzrunde
+  const leer = { punkte: 0, fertig: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, ton: true };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
     if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
@@ -85,6 +86,7 @@ function abzeichen(s) {
     ["🚀", "Wochenheld", "7 Tage in Folge gelernt", tage >= 7],
     ["🌟", "Monatsheld", "30 Tage in Folge gelernt", tage >= 30],
     ["🔁", "Aus Fehlern gelernt", "10 Fehler erfolgreich wiederholt", s.geuebt >= 10],
+    ["⚡", "Blitzmerker", "20 Richtige in einer Blitzrunde", s.blitz >= 20],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
     ["🏆", "Kurs geschafft", "Alle Lektionen geschafft", fertig(alle)],
   ].map(([bild, titel, text, da]) => ({ bild, titel, text, da }));
@@ -147,6 +149,7 @@ async function startSeite() {
     el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
     el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute hast du noch nicht gelernt." }),
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
+    s.fertig.length ? knopf(`⚡ Blitzrunde${s.blitz ? ` · Rekord ${s.blitz}` : ""}`, blitzrunde) : null,
     el("nav", {},
       knopf(`🏅 Abzeichen ${orden.filter((o) => o.da).length}/${orden.length}`, abzeichenSeite),
       kannSprechen() ? knopf(s.ton ? "🔊 Ton an" : "🔇 Ton aus", () => {
@@ -177,6 +180,15 @@ const tippAufgabe = (l) => ([de, en]) => ({ art: "tippen", frage: de, loesung: e
 const fehlerAufgaben = (s) => daten.kurs.lektionen.flatMap((l) =>
   [...l.woerter.map(tippAufgabe(l)), ...l.saetze.map(satzAufgabe(l))]).filter((a) => s.falsch.includes(a.merke));
 
+// Ein Wort verstehen und einen Satz nach Gehör legen.
+const hoerAufgaben = (l, [wDe, wEn], [sDe, sEn]) => [
+  {
+    art: "hoerWahl", loesung: wEn, richtig: wDe, merke: schluessel(l, wDe), erklaerung: `${wEn} = ${wDe}`,
+    optionen: mische([wDe, ...mische(l.woerter.filter((w) => w[0] !== wDe)).slice(0, 2).map((w) => w[0])]),
+  },
+  { art: "hoerSatz", loesung: sEn, merke: schluessel(l, sDe), erklaerung: `${sEn} = ${sDe}` },
+];
+
 // Eine Lektion: Auswahl, Paare, Satzbau und Tippen gemischt.
 function baueAufgaben(l) {
   const woerter = mische(l.woerter);
@@ -189,6 +201,7 @@ function baueAufgaben(l) {
     { art: "paare", paare: mische(l.woerter).slice(0, 4) },
     ...saetze.slice(0, 2).map(satzAufgabe(l)),
     ...woerter.slice(3, 5).map(tippAufgabe(l)),
+    ...(lies().ton && kannSprechen() ? hoerAufgaben(l, woerter[5] ?? woerter[0], saetze[2] ?? saetze[0]) : []),
   ];
 }
 
@@ -196,6 +209,84 @@ const gleich = (a, b) => {
   const norm = (t) => t.toLowerCase().replace(/[.,!?]/g, "").replace(/\s+/g, " ").trim();
   return norm(a) === norm(b);
 };
+
+const erreicht = () => new Set(abzeichen(lies()).filter((o) => o.da).map((o) => o.titel));
+
+// Speichert das Ergebnis und zeigt es samt neuen Abzeichen. gelernt: zählt der Tag für die Serie?
+function abschluss({ punkte, hatte, titel, text, wie, gelernt = true }) {
+  let stand;
+  try {
+    stand = aendere((s) => {
+      const heute = tagText(new Date());
+      s.punkte += punkte;
+      if (gelernt && !s.tage.includes(heute)) s.tage.push(heute);
+      wie(s);
+    });
+  } catch {
+    return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }),
+      knopf("Neu versuchen", () => abschluss({ punkte, hatte, titel, text, wie, gelernt }), "haupt"), knopf("Zur Übersicht", startSeite));
+  }
+  const neue = abzeichen(stand).filter((o) => o.da && !hatte.has(o.titel));
+  zeige(el("h1", { textContent: titel }),
+    el("p", { textContent: `+${punkte} Punkte · 🔥 ${serie(stand.tage)} in Folge` }),
+    text ? el("p", { textContent: text }) : null,
+    neue.length ? el("h3", { textContent: "Neues Abzeichen!" }) : null,
+    neue.length ? el("ul", {}, ...neue.map(ordenZeile)) : null,
+    knopf("Weiter", startSeite, "haupt"));
+}
+
+const BLITZ_SEKUNDEN = 60;
+
+// So viele Wörter wie möglich in 60 Sekunden, aus allen geschafften Lektionen.
+function blitzrunde() {
+  const s = lies();
+  const hatte = erreicht();
+  const woerter = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).flatMap((l) => l.woerter);
+  const schluss = Date.now() + BLITZ_SEKUNDEN * 1000;
+  let stapel = [];
+  let richtige = 0;
+  const uhr = el("progress", { max: BLITZ_SEKUNDEN, value: BLITZ_SEKUNDEN });
+  const zahl = el("span", { textContent: "⚡ 0" });
+  const inhalt = el("section");
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), uhr, zahl), inhalt);
+
+  const takt = setInterval(() => {
+    if (!uhr.isConnected) return clearInterval(takt); // abgebrochen
+    uhr.value = (schluss - Date.now()) / 1000;
+    if (Date.now() < schluss) return;
+    clearInterval(takt);
+    fertig();
+  }, 200);
+
+  function frage() {
+    if (!stapel.length) stapel = mische(woerter);
+    const [de, en] = stapel.pop();
+    const andere = [...new Set(woerter.map((w) => w[1]))].filter((w) => w !== en);
+    const knoepfe = mische([en, ...mische(andere).slice(0, 2)]).map((o) => knopf(o, (ev) => {
+      const stimmt = o === en;
+      if (stimmt) zahl.textContent = `⚡ ${++richtige}`;
+      else ev.currentTarget.classList.add("daneben");
+      knoepfe.find((b) => b.textContent === en).classList.add("treffer");
+      knoepfe.forEach((b) => (b.disabled = true));
+      setTimeout(frage, stimmt ? 200 : 1200); // bei Fehlern Zeit zum Lesen
+    }));
+    inhalt.replaceChildren(el("h2", { textContent: de }), ...knoepfe);
+  }
+
+  function fertig() {
+    const rekord = richtige > s.blitz;
+    abschluss({
+      punkte: Math.floor(richtige / 2),
+      hatte,
+      titel: `⚡ ${richtige} Richtige`,
+      text: rekord ? "Neuer Rekord!" : `Dein Rekord: ${s.blitz}`,
+      gelernt: richtige >= 10,
+      wie: (x) => (x.blitz = Math.max(x.blitz, richtige)),
+    });
+  }
+
+  frage();
+}
 
 const lektion = (l) => runde(baueAufgaben(l), l);
 const uebung = () => runde(mische(fehlerAufgaben(lies())).slice(0, 8), null);
@@ -206,7 +297,7 @@ function runde(aufgaben, l) {
   let geschafft = 0;
   let fehler = 0;
   const danebenGewesen = new Set();
-  const hatte = new Set(abzeichen(lies()).filter((o) => o.da).map((o) => o.titel));
+  const hatte = erreicht();
 
   function naechste() {
     if (!aufgaben.length) return ende();
@@ -215,7 +306,7 @@ function runde(aufgaben, l) {
       knopf("✕", startSeite, "klein"),
       el("progress", { max: gesamt, value: geschafft }),
       el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : "🔁" }));
-    ({ wahl, paare, satz, tippen })[a.art](a, kopf);
+    ({ wahl, paare, satz, tippen, hoerWahl, hoerSatz })[a.art](a, kopf);
   }
 
   // Zeigt das Ergebnis; falsche Aufgaben kommen am Ende noch einmal.
@@ -231,7 +322,7 @@ function runde(aufgaben, l) {
     inhalt.querySelectorAll("button, input").forEach((e) => (e.disabled = true));
     const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
     inhalt.append(el("div", { className: richtig ? "richtig" : "falsch" },
-      el("p", { textContent: richtig ? "Richtig!" : `Leider falsch. Richtig: ${loesung}` }),
+      el("p", { textContent: (richtig ? "Richtig! " : "Leider falsch. Richtig: ") + (a.erklaerung ?? (richtig ? "" : loesung)) }),
       loesung && kannSprechen() ? knopf(`🔊 ${loesung}`, () => sprich(loesung)) : null, weiter));
     weiter.focus();
     if (loesung && lies().ton) sprich(loesung);
@@ -268,7 +359,35 @@ function runde(aufgaben, l) {
     feld.focus();
   }
 
-  function satz(a, kopf) {
+  // Kopf einer Höraufgabe: spielt sofort ab. Wer gerade nichts hört, überspringt ohne Nachteil.
+  function hoerKopf(a, titel) {
+    sprich(a.loesung);
+    return [
+      el("h2", { textContent: titel }),
+      knopf("🔊 Noch einmal hören", () => sprich(a.loesung), "haupt"),
+      knopf("Kann gerade nichts hören", () => {
+        for (let i = aufgaben.length - 1; i >= 0; i--) {
+          if (aufgaben[i].art.startsWith("hoer")) {
+            aufgaben.splice(i, 1);
+            geschafft++;
+          }
+        }
+        naechste();
+      }, "leise"),
+    ];
+  }
+
+  function hoerWahl(a, kopf) {
+    const inhalt = el("section");
+    inhalt.append(...hoerKopf(a, "Was hörst du?"),
+      ...a.optionen.map((o) => knopf(o, () => werte(o === a.richtig, a.loesung, inhalt))));
+    zeige(kopf, inhalt);
+  }
+
+  const satz = (a, kopf) => satzbau(a, kopf, [el("h2", { textContent: `Übersetze: „${a.frage}“` })]);
+  const hoerSatz = (a, kopf) => satzbau(a, kopf, hoerKopf(a, "Lege den Satz, den du hörst"));
+
+  function satzbau(a, kopf, oben) {
     const inhalt = el("section");
     const ablage = el("div", { className: "ablage" });
     const vorrat = el("div", { className: "vorrat" });
@@ -281,7 +400,7 @@ function runde(aufgaben, l) {
       const antwort = [...ablage.children].map((b) => b.textContent).join(" ");
       werte(gleich(antwort, a.loesung), a.loesung, inhalt);
     }, "haupt");
-    inhalt.append(el("h2", { textContent: `Übersetze: „${a.frage}“` }), ablage, vorrat, pruefen);
+    inhalt.append(...oben, ablage, vorrat, pruefen);
     zeige(kopf, inhalt);
   }
 
@@ -320,26 +439,16 @@ function runde(aufgaben, l) {
   }
 
   function ende() {
-    const punkte = l ? 10 + daten.herzen - fehler : 5;
-    let stand;
-    try {
-      stand = aendere((s) => {
-        const heute = tagText(new Date());
-        s.punkte += punkte;
-        if (!s.tage.includes(heute)) s.tage.push(heute);
+    abschluss({
+      punkte: l ? 10 + daten.herzen - fehler : 5,
+      hatte,
+      titel: "🎉 Geschafft!",
+      text: l && fehler ? "Deine Fehler findest du auf der Startseite unter „Fehler üben“." : "",
+      wie: (s) => {
         if (l && !s.fertig.includes(l.id)) s.fertig.push(l.id);
         if (l && !fehler) s.perfekt++;
-      });
-    } catch {
-      return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }), knopf("Neu versuchen", ende, "haupt"));
-    }
-    const neue = abzeichen(stand).filter((o) => o.da && !hatte.has(o.titel));
-    zeige(el("h1", { textContent: "🎉 Geschafft!" }),
-      el("p", { textContent: `+${punkte} Punkte · 🔥 ${serie(stand.tage)} in Folge` }),
-      neue.length ? el("h3", { textContent: "Neues Abzeichen!" }) : null,
-      neue.length ? el("ul", {}, ...neue.map(ordenZeile)) : null,
-      l && fehler ? el("p", { textContent: "Deine Fehler findest du auf der Startseite unter „Fehler üben“." }) : null,
-      knopf("Weiter", startSeite, "haupt"));
+      },
+    });
   }
 
   function verloren() {
