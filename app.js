@@ -68,12 +68,14 @@ async function startSeite() {
   }
   const s = lies();
   const heute = s.tage.includes(tagText(new Date()));
-  const lektionen = daten.kurs.lektionen.map((l, i) => {
-    const offen = i === 0 || s.fertig.includes(daten.kurs.lektionen[i - 1].id);
+  const lektionen = daten.kurs.lektionen.flatMap((l, i) => {
+    const vorher = daten.kurs.lektionen[i - 1];
     const fertig = s.fertig.includes(l.id);
+    // Schon Geschafftes bleibt offen, auch wenn davor neue Lektionen dazukommen.
+    const offen = fertig || !vorher || s.fertig.includes(vorher.id);
     const b = knopf((fertig ? "✓ " : offen ? "▶ " : "🔒 ") + l.titel, () => lektion(l), "lektion" + (fertig ? " fertig" : ""));
     b.disabled = !offen;
-    return b;
+    return l.kapitel && l.kapitel !== vorher?.kapitel ? [el("h3", { textContent: l.kapitel }), b] : [b];
   });
   zeige(
     el("header", {},
@@ -81,6 +83,7 @@ async function startSeite() {
       el("span", { textContent: `⭐ ${s.punkte}`, title: "Punkte" })),
     el("h1", { textContent: "Wortfunke" }),
     el("h2", { textContent: daten.kurs.sprache }),
+    el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
     el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute fehlt noch eine Lektion." }),
     ...lektionen,
   );
