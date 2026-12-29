@@ -253,7 +253,7 @@ async function startSeite() {
     try {
       const antwort = await fetch(kurs.datei);
       if (!antwort.ok) throw new Error();
-      daten = { kurs: await antwort.json(), datei: kurs.datei, herzen: HERZEN };
+      daten = { kurs: await antwort.json(), datei: kurs.datei, herzen: HERZEN, auf: {} };
     } catch {
       return zeige(el("p", { textContent: "Lektionen konnten nicht geladen werden." }), knopf("Neu versuchen", startSeite), knopf("Sprache wählen", sprachSeite));
     }
@@ -262,16 +262,30 @@ async function startSeite() {
   const heute = s.tage.includes(tagText(new Date()));
   const offeneFehler = fehlerAufgaben(s);
   const orden = abzeichen(s);
-  const lektionen = daten.kurs.lektionen.flatMap((l, i) => {
+  const gruppen = new Map(); // Kapitel -> Tasten
+  let aktuell; // Kapitel der ersten offenen, noch nicht geschafften Lektion
+  daten.kurs.lektionen.forEach((l, i) => {
     const vorher = daten.kurs.lektionen[i - 1];
     const fertig = s.fertig.includes(l.id);
     // Schon Geschafftes bleibt offen, auch wenn davor neue Lektionen dazukommen.
-    const offen = fertig || !vorher || s.fertig.includes(vorher.id);
+    // Wer schon mehr kann, darf bei der ersten Lektion einer höheren Stufe einsteigen.
+    const offen = fertig || !vorher || (l.stufe ?? 1) > (vorher.stufe ?? 1) || s.fertig.includes(vorher.id);
+    if (offen && !fertig) aktuell ??= l.kapitel;
     const b = knopf((fertig ? "✓ " : offen ? "▶ " : "🔒 ") + l.titel, () => lektion(l), "lektion" + (fertig ? " fertig" : ""));
     b.disabled = !offen;
     const dialoge = (daten.kurs.dialoge ?? []).filter((d) => d.nach === l.id).map((d) => dialogKnopf(d, s, fertig));
     if (l.kapitel && l.kapitel !== daten.kurs.lektionen[i + 1]?.kapitel) dialoge.push(...stufenDialoge(l.kapitel, s));
-    return [l.kapitel && l.kapitel !== vorher?.kapitel ? el("h3", { textContent: l.kapitel }) : null, b, ...dialoge].filter(Boolean);
+    gruppen.set(l.kapitel, [...(gruppen.get(l.kapitel) ?? []), b, ...dialoge]);
+  });
+  // Kapitel zum Auf- und Zuklappen; von selbst offen ist das, in dem es weitergeht.
+  const kapitel = [...gruppen].map(([name, tasten]) => {
+    if (!name) return el("section", {}, ...tasten);
+    const alle = daten.kurs.lektionen.filter((l) => l.kapitel === name);
+    const geschafft = alle.filter((l) => s.fertig.includes(l.id)).length;
+    const block = el("details", { open: daten.auf[name] ?? name === aktuell },
+      el("summary", { textContent: `${geschafft === alle.length ? "✓ " : ""}${name} (${geschafft}/${alle.length})`, onclick: () => (daten.auf[name] = !block.open) }),
+      ...tasten);
+    return block;
   });
   zeige(
     el("header", {},
@@ -294,7 +308,7 @@ async function startSeite() {
       knopf("💾 Sicherung", sicherung)),
     kannSprechen() ? null : el("p", { textContent: `Aussprache: Auf diesem Gerät fehlt eine Stimme für ${daten.kurs.sprache}.` }),
     Erkennung ? null : el("p", { textContent: "Nachsprechen: Dieser Browser hat keine Spracherkennung. Auf Android geht es mit Chrome." }),
-    ...lektionen,
+    ...kapitel,
   );
 }
 
@@ -529,9 +543,9 @@ function baueAufgaben(l) {
       optionen: mische([en, ...mische(l.woerter.filter((w) => w[1] !== en)).slice(0, 2).map((w) => w[1])]),
     })),
     { art: "paare", paare: mische(l.woerter).slice(0, 4) },
-    ...saetze.slice(0, 2).map(satzAufgabe(l)),
+    ...saetze.slice(0, l.stufe > 1 ? 3 : 2).map(satzAufgabe(l)),
     ...woerter.slice(3, 5).map(tippAufgabe(l)),
-    ...(lies().ton && kannSprechen() ? hoerAufgaben(l, woerter[5] ?? woerter[0], saetze[2] ?? saetze[0]) : []),
+    ...(lies().ton && kannSprechen() ? hoerAufgaben(l, woerter[5] ?? woerter[0], saetze.at(-1)) : []),
   ];
 }
 
@@ -647,6 +661,7 @@ function kennenlernen(l, i = 0) {
     return;
   }
   zeige(kopf, el("h2", { textContent: "So benutzt du sie" }),
+    l.tipp ? el("p", { className: "tipp", textContent: `💡 ${l.tipp}` }) : null,
     ...l.saetze.map(([de, en]) => el("div", { className: "karte klein-karte" },
       el("strong", { textContent: en }),
       el("p", { textContent: de }),

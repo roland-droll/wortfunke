@@ -50,3 +50,5 @@ li.fehlt { opacity: .5; }
 textarea { font-size: 13px; overflow-wrap: anywhere; }
 .stufe2 { border-color: #d9a400; }
 .stufe3 { border-color: #c2410c; }
+summary { padding: 12px 4px; font-size: 18px; font-weight: 700; cursor: pointer; }
+.tipp { padding: 12px; border-left: 4px solid #d9a400; text-align: left; }
