@@ -39,8 +39,12 @@ function lies() {
   // falsch: Schlüssel noch zu übender Aufgaben, geuebt: davon erledigte, perfekt: Lektionen ohne Fehler,
   // blitz: Rekord der Blitzrunde, gesprochen: richtig Nachgesprochenes, mikro: Hinweis bestätigt,
   // plan: Wiederholungsplan je Lektion, siehe planEintrag,
+  // ziel: Punkte je Tag, ziele: wie oft erreicht, heute: Punkte des Tages, schutz: Vorrat an Serien-Schutz, gerettet: damit gerettete Tage,
+  // woche: Stand der Wochenaufgabe, wochen: wie viele geschafft,
   // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
-  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {} };
+  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
+    ziel: 20, ziele: 0, heute: { tag: "", punkte: 0, da: false }, schutz: 0, gerettet: [],
+    woche: { nr: 0, stand: 0, da: false }, wochen: 0 };
   try {
     const s = JSON.parse(localStorage.getItem(SCHLUESSEL));
     if (s && Array.isArray(s.fertig) && Array.isArray(s.tage)) return { ...leer, ...s };
@@ -51,16 +55,74 @@ function lies() {
 // Datum in der Ortszeit, z. B. 2026-03-10.
 const tagText = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 
-// Tage in Folge; zählt auch, wenn heute noch nicht gelernt wurde.
-function serie(tage) {
+// Lerntage in Folge; zählt auch, wenn heute noch nicht gelernt wurde. Gerettete Tage halten die Serie, zählen aber nicht mit.
+function serie({ tage, gerettet }) {
   const d = new Date();
   if (!tage.includes(tagText(d))) d.setDate(d.getDate() - 1);
   let n = 0;
-  while (tage.includes(tagText(d))) {
-    n++;
-    d.setDate(d.getDate() - 1);
+  for (; ; d.setDate(d.getDate() - 1)) {
+    if (tage.includes(tagText(d))) n++;
+    else if (!gerettet.includes(tagText(d))) return n;
   }
-  return n;
+}
+
+const SCHUTZ_MAX = 2; // je 7 Lerntage in Folge gibt es einen
+// Verpasste Tage bis gestern mit Serien-Schutz füllen, aber nur, wenn der Vorrat für alle reicht.
+function rette(s) {
+  const luecke = [];
+  const d = new Date();
+  if (s.tage.includes(tagText(d))) return false;
+  while (luecke.length <= s.schutz) {
+    d.setDate(d.getDate() - 1);
+    const tag = tagText(d);
+    if (s.tage.includes(tag) || s.gerettet.includes(tag)) {
+      s.gerettet.push(...luecke);
+      s.schutz -= luecke.length;
+      return luecke.length > 0;
+    }
+    luecke.push(tag);
+  }
+  return false;
+}
+
+const ZIELE = [10, 20, 40];
+const punkteHeute = (s) => (s.heute.tag === tagText(new Date()) ? s.heute.punkte : 0);
+const tageWort = (n) => `${n} ${n === 1 ? "Tag" : "Tage"}`;
+
+// --- Ränge nach Punkten ---
+const RAENGE = [[0, "✨ Funke"], [100, "🕯️ Kerze"], [300, "🔦 Fackel"], [700, "🔥 Flamme"], [1500, "🏕️ Lagerfeuer"], [3000, "🌋 Vulkan"], [6000, "🎆 Feuerwerk"]];
+const rang = (punkte) => RAENGE.filter(([ab]) => punkte >= ab).length - 1;
+
+// --- Wochenaufgabe: jede Woche ab Montag die nächste, für alle dieselbe ---
+const WOCHEN_BONUS = 25;
+const AUFGABEN = [
+  { art: "dialog", ziel: 3, text: "3 Dialoge führen" },
+  { art: "punkte", ziel: 120, text: "120 Punkte sammeln" },
+  { art: "plan", ziel: 3, text: "3 Runden „Wiederholen“ spielen" },
+  { art: "lektion", ziel: 5, text: "5 Lektionen schaffen" },
+  { art: "tage", ziel: 4, text: "An 4 Tagen lernen" },
+  { art: "blitz", ziel: 3, text: "3 Blitzrunden mit mindestens 10 Richtigen" },
+];
+const wochenNr = (tag = tagNr()) => Math.floor((tag + 3) / 7); // Tag 0 war ein Donnerstag
+const wochenAufgabe = () => AUFGABEN[wochenNr() % AUFGABEN.length];
+const nrVonTag = (text) => Date.parse(text) / 86400000;
+function wochenStand(s) {
+  if (wochenAufgabe().art === "tage") return s.tage.filter((t) => wochenNr(nrVonTag(t)) === wochenNr()).length;
+  return s.woche.nr === wochenNr() ? s.woche.stand : 0;
+}
+const wocheDa = (s) => s.woche.nr === wochenNr() && s.woche.da;
+
+// Zählt ein Ergebnis für die Wochenaufgabe; true, wenn sie damit geschafft ist.
+function zaehleWoche(s, art, punkte) {
+  const a = wochenAufgabe();
+  if (s.woche.nr !== wochenNr()) s.woche = { nr: wochenNr(), stand: 0, da: false };
+  if (a.art === "punkte") s.woche.stand += punkte;
+  else if (a.art === art) s.woche.stand++;
+  if (s.woche.da || wochenStand(s) < a.ziel) return false;
+  s.woche.da = true;
+  s.wochen++;
+  s.punkte += WOCHEN_BONUS;
+  return true;
 }
 
 // Ändert den Stand und speichert ihn. Wirft, wenn der Browser nicht speichern darf.
@@ -72,14 +134,15 @@ function aendere(wie) {
 }
 
 // Längste Serie, damit Abzeichen auch nach einer Pause bleiben.
-function laengsteSerie(tage) {
-  const alle = new Set(tage);
+function laengsteSerie({ tage, gerettet }) {
+  const alle = new Set([...tage, ...gerettet]);
   let beste = 0;
   let laenge = 0;
   let vorher = "";
   for (const tag of [...alle].sort()) {
     const [j, m, t] = tag.split("-").map(Number);
-    laenge = vorher && tagText(new Date(j, m - 1, t - 1)) === vorher ? laenge + 1 : 1;
+    if (!vorher || tagText(new Date(j, m - 1, t - 1)) !== vorher) laenge = 0;
+    if (tage.includes(tag)) laenge++;
     beste = Math.max(beste, laenge);
     vorher = tag;
   }
@@ -90,7 +153,7 @@ function laengsteSerie(tage) {
 function abzeichen(s) {
   const alle = daten.kurs.lektionen;
   const fertig = (liste) => liste.every((l) => s.fertig.includes(l.id));
-  const tage = laengsteSerie(s.tage);
+  const tage = laengsteSerie(s);
   const kapitel = [...new Set(alle.map((l) => l.kapitel).filter(Boolean))];
   return [
     ["🌱", "Erster Schritt", "Eine Lektion geschafft", s.fertig.length > 0],
@@ -99,6 +162,8 @@ function abzeichen(s) {
     ["🔥", "Dranbleiber", "3 Tage in Folge gelernt", tage >= 3],
     ["🚀", "Wochenheld", "7 Tage in Folge gelernt", tage >= 7],
     ["🌟", "Monatsheld", "30 Tage in Folge gelernt", tage >= 30],
+    ["🎯", "Zielstrebig", "7-mal das Tagesziel erreicht", s.ziele >= 7],
+    ["🎁", "Wochenprofi", "4 Wochenaufgaben geschafft", s.wochen >= 4],
     ["🔁", "Aus Fehlern gelernt", "10 Fehler erfolgreich wiederholt", s.geuebt >= 10],
     ["⚡", "Blitzmerker", "20 Richtige in einer Blitzrunde", s.blitz >= 20],
     ["💬", "Gesprächig", "3 Dialoge geschafft", s.dialoge.length >= 3],
@@ -148,7 +213,7 @@ function wiederholen() {
   runde(mische(faellig).map(({ l, i, stufe }) => {
     const wort = l.woerter[i];
     return { ...(stufe < 2 ? wahlAufgabe(l)(wort) : tippAufgabe(l)(wort)), merke: null, plan: { id: l.id, i, stufe } };
-  }), null, { bild: "🗓️", punkte: faellig.length });
+  }), null, { bild: "🗓️", punkte: faellig.length, art: "plan" });
 }
 
 // Nur die erste Antwort zählt: gewusst eine Stufe höher, sonst morgen wieder von vorn.
@@ -316,7 +381,10 @@ async function startSeite() {
     }
   }
   planeFehlende();
+  if (rette(lies())) try { aendere(rette); } catch { /* versucht es beim nächsten Mal */ }
   const s = lies();
+  const gestern = new Date();
+  gestern.setDate(gestern.getDate() - 1);
   const heute = s.tage.includes(tagText(new Date()));
   const plan = geplant(s);
   const faellig = plan.filter((w) => w.tag <= tagNr()).length;
@@ -350,15 +418,20 @@ async function startSeite() {
   });
   zeige(
     el("header", {},
-      el("span", { textContent: `🔥 ${serie(s.tage)}`, title: "Tage in Folge" }),
+      el("span", { textContent: `🔥 ${serie(s)}`, title: "Tage in Folge" }),
+      s.schutz ? el("span", { textContent: `🧊 ${s.schutz}`, title: "Serien-Schutz: rettet je einen verpassten Tag" }) : null,
       el("span", { textContent: `⭐ ${s.punkte}`, title: "Punkte" })),
     el("h1", { textContent: "Wortfunke" }),
     el("h2", { textContent: daten.kurs.sprache }),
     knopf("🌍 Sprache wechseln", sprachSeite, "leise"),
+    el("p", { textContent: `Rang: ${RAENGE[rang(s.punkte)][1]}` + (RAENGE[rang(s.punkte) + 1] ? ` · noch ${RAENGE[rang(s.punkte) + 1][0] - s.punkte} Punkte bis ${RAENGE[rang(s.punkte) + 1][1]}` : "") }),
     // Neue Lektionen, aber noch das alte Programm: neu laden holt den Rest nach.
     (daten.kurs.fassung ?? 0) > FASSUNG ? knopf("🔄 Neue Version da: hier tippen", () => location.reload(), "haupt") : null,
     el("p", { textContent: `${daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length} von ${daten.kurs.lektionen.length} Lektionen geschafft` }),
-    el("p", { textContent: heute ? "Heute schon gelernt. Stark!" : "Heute hast du noch nicht gelernt." }),
+    !heute && s.gerettet.includes(tagText(gestern)) ? el("p", { textContent: "🧊 Dein Serien-Schutz hat deine Serie gerettet. Lerne heute weiter!" }) : null,
+    el("p", { textContent: punkteHeute(s) >= s.ziel ? `🎯 Tagesziel geschafft: ${punkteHeute(s)} Punkte. Stark!` : `🎯 Heute ${punkteHeute(s)} von ${s.ziel} Punkten` }),
+    el("progress", { className: "ziel", max: s.ziel, value: Math.min(punkteHeute(s), s.ziel), ariaLabel: "Tagesziel" }),
+    el("p", { textContent: `🎁 Wochenaufgabe: ${wochenAufgabe().text} ` + (wocheDa(s) ? "✓" : `(${Math.min(wochenStand(s), wochenAufgabe().ziel)}/${wochenAufgabe().ziel})`) }),
     faellig ? knopf(`🗓️ Wiederholen (${faellig})`, wiederholen, "haupt") : null,
     plan.length && !faellig ? el("p", { textContent: `🗓️ Nächste Wiederholung: ${tageBis === 1 ? "morgen" : `in ${tageBis} Tagen`}` }) : null,
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
@@ -370,11 +443,84 @@ async function startSeite() {
         startSeite();
       }) : null,
       s.fertig.some((id) => daten.kurs.lektionen.some((l) => l.id === id)) ? knopf("📖 Wörterbuch", woerterbuch) : null,
+      knopf(`🎯 Tagesziel: ${s.ziel}`, zielSeite),
+      knopf("📅 Kalender", () => kalender()),
+      knopf("📤 Teilen", teilen),
       knopf("💾 Sicherung", sicherung)),
     kannSprechen() ? null : el("p", { textContent: `Aussprache: Auf diesem Gerät fehlt eine Stimme für ${daten.kurs.sprache}.` }),
     Erkennung ? null : el("p", { textContent: "Nachsprechen: Dieser Browser hat keine Spracherkennung. Auf Android geht es mit Chrome." }),
     ...kapitel,
   );
+}
+
+function zielSeite() {
+  zeige(
+    el("h2", { textContent: "Dein Tagesziel" }),
+    el("p", { textContent: "Eine Lektion bringt 11 bis 15 Punkte." }),
+    ...ZIELE.map((z, i) => knopf(`${["Locker", "Normal", "Fleißig"][i]}: ${z} Punkte am Tag`, () => {
+      try { aendere((s) => (s.ziel = z)); } catch { /* bleibt, wie es ist */ }
+      startSeite();
+    }, "lektion" + (lies().ziel === z ? " fertig" : ""))),
+    el("p", { textContent: `🧊 Serien-Schutz: Für je 7 Lerntage in Folge bekommst du einen, höchstens ${SCHUTZ_MAX}. Jeder rettet deine Serie über einen verpassten Tag.` }),
+    knopf("Zurück", startSeite, "haupt"),
+  );
+}
+
+// Monatsansicht der Lerntage; versatz: Monate vor dem aktuellen.
+function kalender(versatz = 0) {
+  const s = lies();
+  const jetzt = new Date();
+  const [j, m] = [jetzt.getFullYear(), jetzt.getMonth() - versatz];
+  const erster = new Date(j, m, 1);
+  const anzahl = new Date(j, m + 1, 0).getDate();
+  const heute = tagText(jetzt);
+  let gelernt = 0;
+  const felder = Array.from({ length: anzahl }, (_, i) => {
+    const tag = tagText(new Date(j, m, i + 1));
+    const da = s.tage.includes(tag);
+    const eis = !da && s.gerettet.includes(tag);
+    if (da) gelernt++;
+    return el("span", { className: "tag" + (da ? " da" : eis ? " eis" : "") + (tag === heute ? " heute" : ""), textContent: i + 1,
+      title: da ? "gelernt" : eis ? "vom Serien-Schutz gerettet" : "" });
+  });
+  const leer = Array.from({ length: (erster.getDay() + 6) % 7 }, () => el("span"));
+  const zurueck = knopf("◀", () => kalender(versatz + 1), "klein");
+  const vor = knopf("▶", () => kalender(versatz - 1), "klein");
+  zurueck.ariaLabel = "Monat zurück";
+  vor.ariaLabel = "Monat vor";
+  vor.disabled = versatz === 0;
+  zurueck.disabled = !s.tage.some((t) => t < tagText(erster));
+  zeige(
+    el("header", {}, zurueck, el("h2", { textContent: erster.toLocaleDateString("de-DE", { month: "long", year: "numeric" }) }), vor),
+    el("div", { className: "kalender" }, ...["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((t) => el("strong", { textContent: t })), ...leer, ...felder),
+    el("p", { textContent: `In diesem Monat an ${gelernt} ${gelernt === 1 ? "Tag" : "Tagen"} gelernt` }),
+    el("p", { textContent: `Insgesamt ${tageWort(s.tage.length)} · Längste Serie: ${tageWort(laengsteSerie(s))}` }),
+    s.gerettet.length ? el("p", { textContent: "Blau: vom Serien-Schutz 🧊 gerettet" }) : null,
+    knopf("Zurück", startSeite, "haupt"),
+  );
+}
+
+// Zeigt den Text erst an; verschickt wird er nur, wenn man im Teilen-Fenster des Geräts jemanden auswählt.
+function teilen() {
+  const s = lies();
+  const n = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).length;
+  const url = location.origin + location.pathname;
+  const text = `Ich lerne ${daten.kurs.sprache} mit Wortfunke: ${serie(s) ? `🔥 ${tageWort(serie(s))} in Folge, ` : ""}📘 ${n} von ${daten.kurs.lektionen.length} Lektionen, ⭐ ${s.punkte} Punkte, Rang ${RAENGE[rang(s.punkte)][1]}. Machst du mit?`;
+  const feld = el("textarea", { value: `${text}\n${url}`, readOnly: true, rows: 5, onfocus: () => feld.select() });
+  feld.setAttribute("aria-label", "Text zum Teilen");
+  const kopieren = knopf("Text kopieren", async () => {
+    try {
+      await navigator.clipboard.writeText(feld.value);
+      kopieren.textContent = "✓ Kopiert";
+    } catch {
+      feld.focus(); // dann von Hand kopieren
+      kopieren.textContent = "Bitte den markierten Text kopieren";
+    }
+  });
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Teilen" }), el("span", { textContent: "📤" })),
+    feld,
+    navigator.share ? knopf("📤 Senden an …", () => navigator.share({ text, url }).catch(() => {}), "haupt") : null, // Abbrechen ist kein Fehler
+    kopieren);
 }
 
 function sprachSeite() {
@@ -504,6 +650,7 @@ function freiesSprechen(g) {
   function fertig() {
     const genug = beantwortet >= 3;
     abschluss({
+      art: "frei",
       punkte: beantwortet * 3,
       hatte,
       titel: genug ? "🎙️ Gut unterhalten!" : "🎙️ Gespräch beendet",
@@ -564,6 +711,7 @@ function dialog(d) {
 
   function fertig() {
     abschluss({
+      art: "dialog",
       punkte: lies().dialoge.includes(d.id) ? 5 : 5 + 5 * stufe,
       hatte,
       titel: "💬 Gespräch geschafft!",
@@ -622,6 +770,10 @@ function ausCode(text) {
       fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), falsch: texte(o.falsch),
       plan: Object.fromEntries(Object.entries(o.plan ?? {}).filter(([, x]) => Array.isArray(x) && x.every((n) => zahl(n) > 0 && planStufe(n) < ABSTAENDE.length))),
       tage: texte(o.tage).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
+      ziel: ZIELE.includes(o.ziel) ? o.ziel : 20, ziele: zahl(o.ziele), schutz: Math.min(zahl(o.schutz), SCHUTZ_MAX),
+      gerettet: texte(o.gerettet).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
+      wochen: zahl(o.wochen), woche: { nr: zahl(o.woche?.nr), stand: zahl(o.woche?.stand), da: o.woche?.da === true },
+      heute: { tag: String(o.heute?.tag ?? ""), punkte: zahl(o.heute?.punkte), da: o.heute?.da === true },
       sprache: Object.hasOwn(KURSE, o.sprache) ? o.sprache : "en",
     };
   } catch {
@@ -734,24 +886,46 @@ const gleich = (a, b) => {
 
 const erreicht = () => new Set(abzeichen(lies()).filter((o) => o.da).map((o) => o.titel));
 
-// Speichert das Ergebnis und zeigt es samt neuen Abzeichen. gelernt: zählt der Tag für die Serie?
-function abschluss({ punkte, hatte, titel, text, wie, gelernt = true }) {
+// Speichert das Ergebnis und zeigt es samt neuen Abzeichen. art: für die Wochenaufgabe. gelernt: zählt der Tag für die Serie?
+function abschluss({ art, punkte, hatte, titel, text, wie, gelernt = true }) {
   let stand;
+  let zielDa = false;
+  let schutzNeu = false;
+  let wocheNeu = false;
+  let vorher = 0;
   try {
     stand = aendere((s) => {
       const heute = tagText(new Date());
+      vorher = s.punkte;
       s.punkte += punkte;
-      if (gelernt && !s.tage.includes(heute)) s.tage.push(heute);
+      if (s.heute.tag !== heute) s.heute = { tag: heute, punkte: 0, da: false };
+      s.heute.punkte += punkte;
+      zielDa = !s.heute.da && s.heute.punkte >= s.ziel;
+      if (zielDa) {
+        s.heute.da = true;
+        s.ziele++;
+      }
+      if (gelernt && !s.tage.includes(heute)) {
+        rette(s); // falls die App über Tage offen war
+        s.tage.push(heute);
+        schutzNeu = serie(s) % 7 === 0 && s.schutz < SCHUTZ_MAX;
+        if (schutzNeu) s.schutz++;
+      }
+      wocheNeu = zaehleWoche(s, gelernt ? art : "", punkte);
       wie(s);
     });
   } catch {
     return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }),
-      knopf("Neu versuchen", () => abschluss({ punkte, hatte, titel, text, wie, gelernt }), "haupt"), knopf("Zur Übersicht", startSeite));
+      knopf("Neu versuchen", () => abschluss({ art, punkte, hatte, titel, text, wie, gelernt }), "haupt"), knopf("Zur Übersicht", startSeite));
   }
   const neue = abzeichen(stand).filter((o) => o.da && !hatte.has(o.titel));
   zeige(el("h1", { textContent: titel }),
-    el("p", { textContent: `+${punkte} Punkte · 🔥 ${serie(stand.tage)} in Folge` }),
+    el("p", { textContent: `+${punkte} Punkte · 🔥 ${tageWort(serie(stand))} in Folge` }),
     text ? el("p", { textContent: text }) : null,
+    el("p", { textContent: zielDa ? "🎯 Tagesziel geschafft!" : stand.heute.da ? "" : `🎯 Heute ${stand.heute.punkte} von ${stand.ziel} Punkten` }),
+    wocheNeu ? el("p", { textContent: `🎁 Wochenaufgabe geschafft! +${WOCHEN_BONUS} Bonuspunkte` }) : null,
+    rang(stand.punkte) > rang(vorher) ? el("h3", { textContent: `Neuer Rang: ${RAENGE[rang(stand.punkte)][1]}` }) : null,
+    schutzNeu ? el("p", { textContent: "🧊 Serien-Schutz verdient! Er rettet deine Serie über einen verpassten Tag." }) : null,
     neue.length ? el("h3", { textContent: "Neues Abzeichen!" }) : null,
     neue.length ? el("ul", {}, ...neue.map(ordenZeile)) : null,
     knopf("Weiter", startSeite, "haupt"));
@@ -798,6 +972,7 @@ function blitzrunde() {
   function fertig() {
     const rekord = richtige > s.blitz;
     abschluss({
+      art: "blitz",
       punkte: Math.floor(richtige / 2),
       hatte,
       titel: `⚡ ${richtige} Richtige`,
@@ -852,7 +1027,7 @@ function kennenlernen(l, i = 0) {
 const uebung = () => runde(mische(fehlerAufgaben(lies())).slice(0, 8), null);
 
 // Spielt Aufgaben durch. Ohne Lektion ist es eine Übung (Fehler oder Wiederholung): ohne Herzen.
-function runde(aufgaben, l, { bild = "🔁", punkte = 5 } = {}) {
+function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) {
   const gesamt = aufgaben.length;
   let geschafft = 0;
   let fehler = 0;
@@ -1013,6 +1188,7 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5 } = {}) {
 
   function ende() {
     abschluss({
+      art: l ? "lektion" : art,
       punkte: l ? 10 + daten.herzen - fehler : punkte,
       hatte,
       titel: "🎉 Geschafft!",

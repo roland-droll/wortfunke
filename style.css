@@ -55,3 +55,9 @@ summary { padding: 12px 4px; font-size: 18px; font-weight: 700; cursor: pointer;
 .frei { border-color: #0f8a8a; }
 div.blase { padding: 14px; margin: 6px 0; border: 2px solid var(--rand); border-radius: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .lueckensatz { font-size: 22px; font-weight: 700; }
+.ziel { width: 100%; }
+.kalender { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 16px 0; }
+.tag { padding: 8px 0; border: 2px solid transparent; border-radius: 10px; }
+.tag.da { background: #c9f2d5; color: #111; font-weight: 700; }
+.tag.eis { background: #cfe8ff; color: #111; }
+.tag.heute { border-color: var(--lila); }
