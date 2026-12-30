@@ -6,7 +6,7 @@ const HERZEN = 5;
 const SCHLUESSEL = "wortfunke";
 // Weitere Sprache: Kursdatei anlegen, hier und in sw.js eintragen. Kennungen der Lektionen müssen einmalig sein.
 // Bei Änderungen, die zusammengehören, hier und in den Kursdateien („fassung“) hochzählen.
-const FASSUNG = 2;
+const FASSUNG = 3;
 const KURSE = {
   en: { name: "Englisch", datei: "kurs.json" },
   es: { name: "Spanisch", datei: "kurs-es.json" },
@@ -42,8 +42,9 @@ function lies() {
   // ziel: Punkte je Tag, ziele: wie oft erreicht, heute: Punkte des Tages, schutz: Vorrat an Serien-Schutz, gerettet: damit gerettete Tage,
   // woche: Stand der Wochenaufgabe, wochen: wie viele geschafft,
   // geschichten: gelesene Kurzgeschichten, eigene: je Sprache eigene Wörter als [deutsch, fremd, Planeintrag],
+  // verben, diktate: geschaffte Runden, einstieg: je Sprache Stufe laut Einstufungstest,
   // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
-  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], geschichten: [], eigene: {}, tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
+  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], geschichten: [], eigene: {}, verben: 0, diktate: 0, einstieg: {}, tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
     ziel: 20, ziele: 0, heute: { tag: "", punkte: 0, da: false }, schutz: 0, gerettet: [],
     woche: { nr: 0, stand: 0, da: false }, wochen: 0 };
   try {
@@ -173,6 +174,8 @@ function abzeichen(s) {
     ["🎙️", "Frei heraus", "Ein freies Gespräch geführt", s.frei.length >= 1],
     ["📚", "Leseratte", "3 Kurzgeschichten gelesen", s.geschichten.length >= 3],
     ["✍️", "Wortsammler", "10 eigene Wörter gesammelt", Object.values(s.eigene).flat().length >= 10],
+    ["🔤", "Verbprofi", "5 Runden im Verben-Trainer", s.verben >= 5],
+    ["🎧", "Feines Ohr", "5 Diktate geschrieben", s.diktate >= 5],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ["🧠", "Langzeitgedächtnis", "50 Wörter über Wochen behalten", Object.values(s.plan).flat().filter((x) => planStufe(x) >= 4).length >= 50],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
@@ -245,8 +248,9 @@ function kannSprechen() {
   return !liste.length || liste.some((v) => passt(v, sprachCode().slice(0, 2)));
 }
 
-// Liest einen oder mehrere Texte nacheinander vor.
-function sprich(...texte) {
+const sprich = (...texte) => liesVor(texte, 0.9);
+// Liest Texte nacheinander vor.
+function liesVor(texte, tempo) {
   if (!kannSprechen()) return;
   laufend?.e.abort();
   speechSynthesis.cancel();
@@ -257,7 +261,7 @@ function sprich(...texte) {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = code;
     if (v) u.voice = v;
-    u.rate = 0.9;
+    u.rate = tempo;
     speechSynthesis.speak(u);
   }
 }
@@ -404,14 +408,17 @@ async function startSeite() {
   const offeneFehler = fehlerAufgaben(s);
   const orden = abzeichen(s);
   const gruppen = new Map(); // Kapitel -> Tasten
+  const einstieg = s.einstieg[kursId(s)] ?? 0;
+  const neuling = !einstieg && !daten.kurs.lektionen.some((l) => s.fertig.includes(l.id));
   let aktuell; // Kapitel der ersten offenen, noch nicht geschafften Lektion
   daten.kurs.lektionen.forEach((l, i) => {
     const vorher = daten.kurs.lektionen[i - 1];
     const fertig = s.fertig.includes(l.id);
     // Schon Geschafftes bleibt offen, auch wenn davor neue Lektionen dazukommen.
     // Wer schon mehr kann, darf bei der ersten Lektion einer höheren Stufe einsteigen.
-    const offen = fertig || !vorher || (l.stufe ?? 1) > (vorher.stufe ?? 1) || s.fertig.includes(vorher.id);
-    if (offen && !fertig) aktuell ??= l.kapitel;
+    // Nach dem Einstufungstest ist alles unter der eigenen Stufe offen.
+    const offen = fertig || !vorher || (l.stufe ?? 1) < einstieg || (l.stufe ?? 1) > (vorher.stufe ?? 1) || s.fertig.includes(vorher.id);
+    if (offen && !fertig && (l.stufe ?? 1) >= einstieg) aktuell ??= l.kapitel;
     const b = knopf((fertig ? "✓ " : offen ? "▶ " : "🔒 ") + l.titel, () => lektion(l), "lektion" + (fertig ? " fertig" : ""));
     b.disabled = !offen;
     const dialoge = (daten.kurs.dialoge ?? []).filter((d) => d.nach === l.id).map((d) => dialogKnopf(d, s, fertig));
@@ -444,12 +451,15 @@ async function startSeite() {
     el("p", { textContent: punkteHeute(s) >= s.ziel ? `🎯 Tagesziel geschafft: ${punkteHeute(s)} Punkte. Stark!` : `🎯 Heute ${punkteHeute(s)} von ${s.ziel} Punkten` }),
     el("progress", { className: "ziel", max: s.ziel, value: Math.min(punkteHeute(s), s.ziel), ariaLabel: "Tagesziel" }),
     el("p", { textContent: `🎁 Wochenaufgabe: ${wochenAufgabe().text} ` + (wocheDa(s) ? "✓" : `(${Math.min(wochenStand(s), wochenAufgabe().ziel)}/${wochenAufgabe().ziel})`) }),
+    neuling ? knopf("🧭 Schon Vorkenntnisse? Zum Einstufungstest", einstufung, "haupt") : null,
     faellig ? knopf(`🗓️ Wiederholen (${faellig})`, wiederholen, "haupt") : null,
     plan.length && !faellig ? el("p", { textContent: `🗓️ Nächste Wiederholung: ${tageBis === 1 ? "morgen" : `in ${tageBis} Tagen`}` }) : null,
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
     s.fertig.length ? knopf(`⚡ Blitzrunde${s.blitz ? ` · Rekord ${s.blitz}` : ""}`, blitzrunde) : null,
     el("nav", {},
       daten.kurs.geschichten ? knopf("📚 Geschichten", geschichtenSeite) : null,
+      daten.kurs.verben ? knopf("🔤 Verben", verbenSeite) : null,
+      kannSprechen() ? knopf("🎧 Diktat", diktat) : null,
       knopf("✍️ Eigene Wörter", eigeneSeite),
       knopf("🤖 Mit KI üben", kiSeite),
       knopf(`🏅 Abzeichen ${orden.filter((o) => o.da).length}/${orden.length}`, abzeichenSeite),
@@ -461,7 +471,8 @@ async function startSeite() {
       knopf(`🎯 Tagesziel: ${s.ziel}`, zielSeite),
       knopf("📅 Kalender", () => kalender()),
       knopf("📤 Teilen", teilen),
-      knopf("💾 Sicherung", sicherung)),
+      knopf("💾 Sicherung", sicherung),
+      neuling ? null : knopf("🧭 Einstufungstest", einstufung)),
     kannSprechen() ? null : el("p", { textContent: `Aussprache: Auf diesem Gerät fehlt eine Stimme für ${daten.kurs.sprache}.` }),
     Erkennung ? null : el("p", { textContent: "Nachsprechen: Dieser Browser hat keine Spracherkennung. Auf Android geht es mit Chrome." }),
     ...kapitel,
@@ -986,6 +997,118 @@ function kiSeite() {
     el("p", { className: "gehoert", textContent: "Die KI gehört nicht zu Wortfunke und braucht Internet, oft auch ein Konto. Was du dort schreibst, geht an den Anbieter: bitte nichts Persönliches eingeben. KI kann sich auch irren." }));
 }
 
+// --- Verben-Trainer: Formen ansehen und üben ---
+// Fürwort und Form, z. B. „él va“; im Französischen je -> j' vor Vokal.
+function verbSatz(person, form) {
+  const wort = person.split(" (")[0].split("/")[0];
+  return wort === "je" && /^[aeiouh]/.test(ohneAkzente(form)) ? `j'${form}` : `${wort} ${form}`;
+}
+
+function verbAufgabe(v, z, i, tippen) {
+  const { zeiten, liste } = daten.kurs.verben;
+  const form = v.formen[z][i];
+  const titel = `„${v.de}“ (${v.inf}) · ${zeiten[z].name}: ${zeiten[z].personen[i]} …`;
+  const basis = { titel, loesung: form, merke: null, warum: verbSatz(zeiten[z].personen[i], form) };
+  if (tippen) return { ...basis, art: "tippen" };
+  // Falsche Antworten sind andere Formen desselben Verbs; reichen die nicht, die anderer Verben.
+  const andere = [...mische(v.formen.flat()), v.inf, ...mische(liste.map((x) => x.formen[z][i]))];
+  return { ...basis, art: "wahl", optionen: mische([...new Set([form, ...andere])].slice(0, 3)) };
+}
+
+// Zehn verschiedene Verben: erst auswählen, dann tippen. Ohne Zeit gemischt.
+function verbenUeben(zeit) {
+  const { zeiten, liste } = daten.kurs.verben;
+  const zufall = (n) => Math.floor(Math.random() * n);
+  runde(mische(liste).slice(0, 10).map((v, k) => {
+    const z = zeit ?? zufall(zeiten.length);
+    return verbAufgabe(v, z, zufall(zeiten[z].personen.length), k >= 5);
+  }), null, { bild: "🔤", punkte: 10, art: "verben" });
+}
+
+function verbenSeite() {
+  const { zeiten, liste } = daten.kurs.verben;
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Verben" }), el("span", { textContent: "🔤" })),
+    el("p", { textContent: "Übe zehn Formen am Stück. Fehler kosten nichts." }),
+    ...zeiten.map((z, i) => knopf(z.name, () => verbenUeben(i), "haupt")),
+    knopf("Alles gemischt", () => verbenUeben()),
+    el("h3", { textContent: "Zum Nachschlagen" }),
+    ...liste.map((v) => el("details", {}, el("summary", { textContent: `${v.inf} = ${v.de}` }),
+      ...zeiten.flatMap((z, i) => {
+        const saetze = z.personen.map((p, j) => verbSatz(p, v.formen[i][j]));
+        const ton = kannSprechen() ? knopf("🔊", () => sprich(...saetze), "klein leise") : null;
+        ton?.setAttribute("aria-label", `${v.inf}, ${z.name} anhören`);
+        return [el("p", {}, el("strong", { textContent: z.name }), ton ?? ""), el("p", {}, ...saetze.flatMap((t, j) => (j ? [el("br"), t] : [t])))];
+      }))));
+  window.scrollTo(0, 0);
+}
+
+// --- Diktat: fünf Sätze aus geschafften Lektionen, anfangs aus den ersten ---
+function diktat() {
+  const s = lies();
+  const fertig = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id));
+  const quelle = fertig.length ? fertig : daten.kurs.lektionen.slice(0, 2);
+  runde(mische(quelle.flatMap((l) => l.saetze.map(([de, ziel]) => ({ art: "diktatSatz", loesung: ziel, merke: schluessel(l, de), erklaerung: `${ziel} = ${de}` })))).slice(0, 5),
+    null, { bild: "🎧", punkte: 10, art: "diktat" });
+}
+
+// --- Einstufungstest: je Stufe fünf Fragen, weiter nur mit mindestens vier Richtigen ---
+const TEST_FRAGEN = 5;
+const TEST_NOETIG = 4;
+
+function testFragen(stufe) {
+  const lektionen = daten.kurs.lektionen.filter((l) => (l.stufe ?? 1) === stufe);
+  const luecken = mische(lektionen.filter((l) => l.luecken)).slice(0, 2).map((l) => lueckenAufgabe(l)(mische(l.luecken)[0]));
+  // Wörter, die fast wie im Deutschen heißen, verraten nichts.
+  const verraet = ([de, ziel]) => gleich(de.split(" ").at(-1), ziel.split(" ").at(-1));
+  const woerter = mische(lektionen.filter((l) => !l.luecken)).slice(0, TEST_FRAGEN - luecken.length)
+    .map((l) => wahlAufgabe(l)(mische(l.woerter.filter((w) => !verraet(w)))[0]));
+  return [...woerter, ...luecken];
+}
+
+function einstufung() {
+  let stufe = 1;
+  let fragen = testFragen(1);
+  let nr = 0;
+  let richtige = 0;
+
+  function frage() {
+    if (nr === TEST_FRAGEN) {
+      if (richtige < TEST_NOETIG || stufe === 3) return ergebnis();
+      fragen = testFragen(++stufe);
+      nr = richtige = 0;
+    }
+    const a = fragen[nr];
+    const antwort = (stimmt) => {
+      nr++;
+      if (stimmt) richtige++;
+      frage();
+    };
+    zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("progress", { max: 3 * TEST_FRAGEN, value: (stufe - 1) * TEST_FRAGEN + nr }), el("span", { textContent: "🧭" })),
+      ...(a.art === "luecke"
+        ? [el("h2", { textContent: "Was passt in die Lücke?" }), el("p", { className: "lueckensatz", textContent: a.frage }), el("p", { textContent: `(${a.de})` })]
+        : [el("h2", { textContent: `Was heißt „${a.frage}“?` })]),
+      ...a.optionen.map((o) => knopf(o, () => antwort(o === (a.luecke ?? a.loesung)))),
+      knopf("Weiß ich nicht", () => antwort(false), "leise"));
+  }
+
+  function ergebnis() {
+    try {
+      aendere((s) => (s.einstieg[kursId(s)] = stufe));
+    } catch {
+      return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }), knopf("Neu versuchen", ergebnis, "haupt"), knopf("Zur Übersicht", startSeite));
+    }
+    daten.auf = {}; // die Startseite klappt das passende Kapitel auf
+    zeige(el("h1", { textContent: `🧭 Deine Stufe: ${STUFENNAMEN[stufe]}` }),
+      el("p", { textContent: stufe === 1 ? "Fang am besten vorne an, dann hast du eine gute Grundlage." : "Auf der Startseite ist dein Einstieg aufgeklappt. Alle leichteren Lektionen sind offen, falls du etwas auffrischen möchtest." }),
+      el("p", { textContent: "Der Test ist nur eine Empfehlung. Dein bisheriger Fortschritt bleibt, wie er ist." }),
+      knopf("Los geht’s", startSeite, "haupt"));
+  }
+
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Einstufungstest" }), el("span", { textContent: "🧭" })),
+    el("p", { textContent: `Höchstens ${3 * TEST_FRAGEN} Fragen, die immer schwieriger werden. Rate nicht, sondern tippe lieber auf „Weiß ich nicht“.` }),
+    knopf("Test starten", frage, "haupt"));
+}
+
 // --- Sicherung: Fortschritt als Text auf ein anderes Gerät übertragen ---
 const KENNUNG = "WORTFUNKE1:";
 const alsCode = (s) => KENNUNG + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(s))));
@@ -1002,7 +1125,8 @@ function ausCode(text) {
     const texte = (x) => (Array.isArray(x) ? [...new Set(x.filter((t) => typeof t === "string"))] : []);
     if (!Array.isArray(o.fertig) || !Array.isArray(o.tage)) return null;
     return {
-      punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen),
+      punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen), verben: zahl(o.verben), diktate: zahl(o.diktate),
+      einstieg: Object.fromEntries(Object.keys(KURSE).filter((id) => [1, 2, 3].includes(o.einstieg?.[id])).map((id) => [id, o.einstieg[id]])),
       fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), geschichten: texte(o.geschichten), falsch: texte(o.falsch),
       eigene: Object.fromEntries(Object.keys(KURSE).filter((id) => Array.isArray(o.eigene?.[id])).map((id) => [id, o.eigene[id]
         .filter((w) => Array.isArray(w) && w.length === 3 && gueltigesWort(w[0]) && gueltigesWort(w[1]) && zahl(w[2]) > 0 && planStufe(w[2]) < ABSTAENDE.length)
@@ -1271,7 +1395,7 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
       knopf("✕", startSeite, "klein"),
       el("progress", { max: gesamt, value: geschafft }),
       el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : bild }));
-    ({ wahl, luecke, paare, satz, tippen, hoerWahl, hoerSatz })[a.art](a, kopf);
+    ({ wahl, luecke, paare, satz, tippen, hoerWahl, hoerSatz, diktatSatz })[a.art](a, kopf);
   }
 
   // Zeigt das Ergebnis; falsche Aufgaben kommen am Ende noch einmal.
@@ -1313,7 +1437,7 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
 
   function wahl(a, kopf) {
     const inhalt = el("section");
-    inhalt.append(el("h2", { textContent: `Was heißt „${a.frage}“?` }),
+    inhalt.append(el("h2", { textContent: a.titel ?? `Was heißt „${a.frage}“?` }),
       ...a.optionen.map((o) => knopf(o, () => werte(o === a.loesung, a.loesung, inhalt))));
     zeige(kopf, inhalt);
   }
@@ -1335,7 +1459,7 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
       werte(richtig, a.loesung, inhalt, akzente ? `Achte auf die Schreibweise: ${a.loesung}` : "");
     };
     const feld = el("input", { placeholder: `auf ${daten.kurs.sprache}`, autocomplete: "off", autocapitalize: "off", spellcheck: false });
-    inhalt.append(el("h2", { textContent: `Schreibe „${a.frage}“ auf ${daten.kurs.sprache}` }),
+    inhalt.append(el("h2", { textContent: a.titel ?? `Schreibe „${a.frage}“ auf ${daten.kurs.sprache}` }),
       el("form", { onsubmit: (ev) => { ev.preventDefault(); if (feld.value.trim() && !feld.disabled) pruefe(); } },
         feld, el("button", { textContent: "Prüfen", className: "haupt" })));
     zeige(kopf, inhalt);
@@ -1365,6 +1489,27 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
     inhalt.append(...hoerKopf(a, "Was hörst du?"),
       ...a.optionen.map((o) => knopf(o, () => werte(o === a.richtig, a.loesung, inhalt))));
     zeige(kopf, inhalt);
+  }
+
+  function diktatSatz(a, kopf) {
+    const inhalt = el("section");
+    const feld = el("input", { placeholder: "Was hörst du?", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    const pruefe = () => {
+      const form = (t) => hoerForm(t, false); // Ziffern und Kurzformen sind auch richtig
+      const richtig = gleich(feld.value, a.loesung) || form(feld.value).join(" ") === form(a.loesung).join(" ");
+      const da = form(feld.value);
+      const fehlt = a.loesung.split(/\s+/).filter((w) => form(w).some((x) => !da.includes(x)));
+      a.warum = richtig ? "" : fehlt.length ? `Achte auf: ${fehlt.join(" · ")}` : "Achte auf die Reihenfolge und auf überzählige Wörter.";
+      werte(richtig, a.loesung, inhalt);
+    };
+    sprich(a.loesung);
+    inhalt.append(el("h2", { textContent: "Schreibe, was du hörst" }),
+      knopf("🔊 Noch einmal hören", () => sprich(a.loesung), "haupt"),
+      knopf("🐢 Langsam", () => liesVor([a.loesung], 0.55)),
+      el("form", { onsubmit: (ev) => { ev.preventDefault(); if (feld.value.trim() && !feld.disabled) pruefe(); } },
+        feld, el("button", { textContent: "Prüfen", className: "haupt" })));
+    zeige(kopf, inhalt);
+    feld.focus();
   }
 
   const satz = (a, kopf) => satzbau(a, kopf, [el("h2", { textContent: `Übersetze: „${a.frage}“` })]);
@@ -1426,6 +1571,8 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
       wie: (s) => {
         if (l && !s.fertig.includes(l.id)) s.fertig.push(l.id);
         if (l && !fehler) s.perfekt++;
+        if (art === "verben") s.verben++;
+        if (art === "diktat") s.diktate++;
         if (l) s.plan[l.id] ??= l.woerter.map(() => planEintrag(0, tagNr() + 1));
       },
     });
