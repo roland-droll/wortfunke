@@ -6,7 +6,7 @@ const HERZEN = 5;
 const SCHLUESSEL = "wortfunke";
 // Weitere Sprache: Kursdatei anlegen, hier und in sw.js eintragen. Kennungen der Lektionen müssen einmalig sein.
 // Bei Änderungen, die zusammengehören, hier und in den Kursdateien („fassung“) hochzählen.
-const FASSUNG = 1;
+const FASSUNG = 2;
 const KURSE = {
   en: { name: "Englisch", datei: "kurs.json" },
   es: { name: "Spanisch", datei: "kurs-es.json" },
@@ -41,8 +41,9 @@ function lies() {
   // plan: Wiederholungsplan je Lektion, siehe planEintrag,
   // ziel: Punkte je Tag, ziele: wie oft erreicht, heute: Punkte des Tages, schutz: Vorrat an Serien-Schutz, gerettet: damit gerettete Tage,
   // woche: Stand der Wochenaufgabe, wochen: wie viele geschafft,
+  // geschichten: gelesene Kurzgeschichten, eigene: je Sprache eigene Wörter als [deutsch, fremd, Planeintrag],
   // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
-  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
+  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], geschichten: [], eigene: {}, tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
     ziel: 20, ziele: 0, heute: { tag: "", punkte: 0, da: false }, schutz: 0, gerettet: [],
     woche: { nr: 0, stand: 0, da: false }, wochen: 0 };
   try {
@@ -170,6 +171,8 @@ function abzeichen(s) {
     ["🗣️", "Plaudertasche", "20 Dialoge geschafft", s.dialoge.length >= 20],
     ["🎓", "Für Erfahrene", "Einen Dialog der höchsten Stufe geschafft", s.dialoge.some((id) => /(^|-)s3-/.test(id))],
     ["🎙️", "Frei heraus", "Ein freies Gespräch geführt", s.frei.length >= 1],
+    ["📚", "Leseratte", "3 Kurzgeschichten gelesen", s.geschichten.length >= 3],
+    ["✍️", "Wortsammler", "10 eigene Wörter gesammelt", Object.values(s.eigene).flat().length >= 10],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ["🧠", "Langzeitgedächtnis", "50 Wörter über Wochen behalten", Object.values(s.plan).flat().filter((x) => planStufe(x) >= 4).length >= 50],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
@@ -203,16 +206,17 @@ function planeFehlende() {
 }
 
 // Alle geplanten Wörter dieser Sprache, das am längsten fällige zuerst.
-const geplant = (s) => daten.kurs.lektionen.flatMap((l) => (s.plan[l.id] ?? []).slice(0, l.woerter.length)
-  .map((x, i) => ({ l, i, stufe: planStufe(x), tag: planTag(x) }))).sort((a, b) => a.tag - b.tag);
+const geplant = (s) => [...daten.kurs.lektionen.map((l) => [l, (s.plan[l.id] ?? []).slice(0, l.woerter.length)]),
+  [eigeneLektion(s), eigeneVon(s).map((w) => w[2])]]
+  .flatMap(([l, plan]) => plan.map((x, i) => ({ l, i, stufe: planStufe(x), tag: planTag(x) }))).sort((a, b) => a.tag - b.tag);
 
 // Anfangs zum Auswählen, ab der dritten Stufe zum Eintippen.
 function wiederholen() {
   const heute = tagNr();
   const faellig = geplant(lies()).filter((w) => w.tag <= heute).slice(0, PLAN_RUNDE);
   runde(mische(faellig).map(({ l, i, stufe }) => {
-    const wort = l.woerter[i];
-    return { ...(stufe < 2 ? wahlAufgabe(l)(wort) : tippAufgabe(l)(wort)), merke: null, plan: { id: l.id, i, stufe } };
+    const wahl = l.id === EIGENE ? eigeneWahl : wahlAufgabe;
+    return { ...(stufe < 2 ? wahl : tippAufgabe)(l)(l.woerter[i]), merke: null, plan: { id: l.id, i, stufe } };
   }), null, { bild: "🗓️", punkte: faellig.length, art: "plan" });
 }
 
@@ -220,7 +224,11 @@ function wiederholen() {
 function merkePlan({ id, i, stufe }, richtig) {
   const neu = richtig ? Math.min(stufe + 1, ABSTAENDE.length - 1) : 0;
   try {
-    aendere((s) => (s.plan[id][i] = planEintrag(neu, tagNr() + ABSTAENDE[neu])));
+    const eintrag = planEintrag(neu, tagNr() + ABSTAENDE[neu]);
+    aendere((s) => {
+      if (id === EIGENE) eigeneVon(s)[i][2] = eintrag;
+      else s.plan[id][i] = eintrag;
+    });
   } catch { /* bleibt dann fällig */ }
 }
 
@@ -237,17 +245,21 @@ function kannSprechen() {
   return !liste.length || liste.some((v) => passt(v, sprachCode().slice(0, 2)));
 }
 
-function sprich(text) {
+// Liest einen oder mehrere Texte nacheinander vor.
+function sprich(...texte) {
   if (!kannSprechen()) return;
   laufend?.e.abort();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = sprachCode();
-  const liste = stimmen();
-  const v = liste.find((x) => passt(x, u.lang)) ?? liste.find((x) => passt(x, u.lang.slice(0, 2)));
-  if (v) u.voice = v;
-  u.rate = 0.9;
   speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  const code = sprachCode();
+  const liste = stimmen();
+  const v = liste.find((x) => passt(x, code)) ?? liste.find((x) => passt(x, code.slice(0, 2)));
+  for (const text of texte) {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = code;
+    if (v) u.voice = v;
+    u.rate = 0.9;
+    speechSynthesis.speak(u);
+  }
 }
 
 // --- Nachsprechen: Spracherkennung des Browsers, immer freiwillig ---
@@ -437,12 +449,15 @@ async function startSeite() {
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
     s.fertig.length ? knopf(`⚡ Blitzrunde${s.blitz ? ` · Rekord ${s.blitz}` : ""}`, blitzrunde) : null,
     el("nav", {},
+      daten.kurs.geschichten ? knopf("📚 Geschichten", geschichtenSeite) : null,
+      knopf("✍️ Eigene Wörter", eigeneSeite),
+      knopf("🤖 Mit KI üben", kiSeite),
       knopf(`🏅 Abzeichen ${orden.filter((o) => o.da).length}/${orden.length}`, abzeichenSeite),
       kannSprechen() ? knopf(s.ton ? "🔊 Ton an" : "🔇 Ton aus", () => {
         try { aendere((x) => (x.ton = !x.ton)); } catch { /* bleibt, wie es ist */ }
         startSeite();
       }) : null,
-      s.fertig.some((id) => daten.kurs.lektionen.some((l) => l.id === id)) ? knopf("📖 Wörterbuch", woerterbuch) : null,
+      eigeneVon(s).length || s.fertig.some((id) => daten.kurs.lektionen.some((l) => l.id === id)) ? knopf("📖 Wörterbuch", woerterbuch) : null,
       knopf(`🎯 Tagesziel: ${s.ziel}`, zielSeite),
       knopf("📅 Kalender", () => kalender()),
       knopf("📤 Teilen", teilen),
@@ -500,6 +515,19 @@ function kalender(versatz = 0) {
   );
 }
 
+function kopierKnopf(feld, klasse = "") {
+  const k = knopf("Text kopieren", async () => {
+    try {
+      await navigator.clipboard.writeText(feld.value);
+      k.textContent = "✓ Kopiert";
+    } catch {
+      feld.focus(); // dann von Hand kopieren
+      k.textContent = "Bitte den markierten Text kopieren";
+    }
+  }, klasse);
+  return k;
+}
+
 // Zeigt den Text erst an; verschickt wird er nur, wenn man im Teilen-Fenster des Geräts jemanden auswählt.
 function teilen() {
   const s = lies();
@@ -508,19 +536,10 @@ function teilen() {
   const text = `Ich lerne ${daten.kurs.sprache} mit Wortfunke: ${serie(s) ? `🔥 ${tageWort(serie(s))} in Folge, ` : ""}📘 ${n} von ${daten.kurs.lektionen.length} Lektionen, ⭐ ${s.punkte} Punkte, Rang ${RAENGE[rang(s.punkte)][1]}. Machst du mit?`;
   const feld = el("textarea", { value: `${text}\n${url}`, readOnly: true, rows: 5, onfocus: () => feld.select() });
   feld.setAttribute("aria-label", "Text zum Teilen");
-  const kopieren = knopf("Text kopieren", async () => {
-    try {
-      await navigator.clipboard.writeText(feld.value);
-      kopieren.textContent = "✓ Kopiert";
-    } catch {
-      feld.focus(); // dann von Hand kopieren
-      kopieren.textContent = "Bitte den markierten Text kopieren";
-    }
-  });
   zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Teilen" }), el("span", { textContent: "📤" })),
     feld,
     navigator.share ? knopf("📤 Senden an …", () => navigator.share({ text, url }).catch(() => {}), "haupt") : null, // Abbrechen ist kein Fehler
-    kopieren);
+    kopierKnopf(feld));
 }
 
 function sprachSeite() {
@@ -727,7 +746,7 @@ function dialog(d) {
 // Alle Wörter der geschafften Lektionen, durchsuchbar in beiden Sprachen.
 function woerterbuch() {
   const s = lies();
-  const lektionen = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id));
+  const lektionen = [eigeneLektion(s), ...daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id))];
   const liste = el("div");
   const einfach = (t) => ohneAkzente(t.toLowerCase());
   const suche = el("input", { type: "search", placeholder: "Suchen …", autocomplete: "off", oninput: () => fuelle() });
@@ -747,7 +766,224 @@ function woerterbuch() {
   };
   fuelle();
   zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Wörterbuch" }), el("span", { textContent: "📖" })),
-    el("p", { textContent: `${lektionen.reduce((n, l) => n + l.woerter.length, 0)} gelernte Wörter auf ${daten.kurs.sprache}` }), suche, liste);
+    el("p", { textContent: `${lektionen.reduce((n, l) => n + l.woerter.length, 0)} Wörter auf ${daten.kurs.sprache}` }), suche, liste);
+}
+
+// --- Kurzgeschichten: lesen, hören, Fragen beantworten ---
+const STUFENNAMEN = { 1: "Anfänger", 2: "Fortgeschritten", 3: "Erfahren" };
+// Im Text steht nach jedem Teil die Übersetzung: „Anna[] comes[kommt] home[nach Hause].“
+const ohneHilfen = (text) => text.replace(/\[[^\]]*\]/g, "");
+const textTeile = (text) => [...text.matchAll(/([^[\]]+)\[([^\]]*)\]([^ \p{L}\d[¿¡“«]*)/gu)].map(([, wort, hilfe, zeichen]) => ({ wort: wort.trim(), hilfe, zeichen }));
+
+function geschichtenSeite() {
+  window.speechSynthesis?.cancel();
+  const s = lies();
+  const stufen = Object.keys(STUFENNAMEN).map((n) => [n, daten.kurs.geschichten.filter((g) => g.stufe === Number(n))]);
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Geschichten" }), el("span", { textContent: "📚" })),
+    el("p", { textContent: "Such dir aus, was zu dir passt. Alle Geschichten sind offen." }),
+    ...stufen.flatMap(([n, liste]) => [el("h3", { textContent: STUFENNAMEN[n] }), ...liste.map((g) => {
+      const da = s.geschichten.includes(g.id);
+      return knopf((da ? "✓ " : "") + g.titel, () => geschichte(g), "lektion" + (da ? " fertig" : ""));
+    })]));
+  window.scrollTo(0, 0);
+}
+
+function geschichte(g) {
+  const hatte = erreicht();
+  const bedeutung = el("p", { className: "bedeutung", textContent: "Tippe auf ein Wort, dann steht hier die Übersetzung." });
+  bedeutung.setAttribute("role", "status");
+  const unten = el("section");
+  const texte = g.saetze.map(([, text]) => ohneHilfen(text));
+  let gewaehlt = null;
+  let sofort = 0;
+
+  const wortKnopf = ({ wort, hilfe }) => {
+    const b = knopf(wort, () => {
+      gewaehlt?.classList.remove("aktiv");
+      (gewaehlt = b).classList.add("aktiv");
+      bedeutung.textContent = `${wort.replace(/^[“«¿¡—\s]+/, "")} = ${hilfe}`;
+      if (lies().ton) sprich(wort);
+    }, "hilfe");
+    return b;
+  };
+  const satz = ([de, text], i) => {
+    const deutsch = el("p", { textContent: de, hidden: true });
+    const ton = kannSprechen() ? knopf("🔊", () => sprich(texte[i]), "klein leise") : null;
+    ton?.setAttribute("aria-label", "Satz anhören");
+    return el("div", { className: "lesesatz" },
+      el("p", {}, ...textTeile(text).flatMap((t, j) => [j ? " " : "", t.hilfe ? wortKnopf(t) : t.wort, t.zeichen])), deutsch,
+      ton, knopf("Deutsch", () => (deutsch.hidden = !deutsch.hidden), "klein leise"));
+  };
+
+  // Der Text bleibt zum Nachlesen stehen. Falsche Antworten kosten nichts.
+  function frage(i) {
+    if (i >= g.fragen.length) return fertig();
+    const { frage: text, optionen } = g.fragen[i];
+    let versuche = 0;
+    const knoepfe = mische(optionen).map((o) => knopf(o, (ev) => {
+      versuche++;
+      if (o !== optionen[0]) {
+        ev.currentTarget.classList.add("daneben");
+        ev.currentTarget.disabled = true;
+        return;
+      }
+      if (versuche === 1) sofort++;
+      ev.currentTarget.classList.add("treffer");
+      knoepfe.forEach((b) => (b.disabled = true));
+      const weiter = knopf("Weiter", () => frage(i + 1), "haupt");
+      unten.append(weiter);
+      weiter.focus();
+    }));
+    unten.replaceChildren(el("h3", { textContent: `Frage ${i + 1} von ${g.fragen.length}: ${text}` }), ...knoepfe);
+    unten.scrollIntoView({ block: "end" });
+  }
+
+  function fertig() {
+    window.speechSynthesis?.cancel();
+    abschluss({
+      art: "geschichte",
+      punkte: lies().geschichten.includes(g.id) ? 5 : 5 + 5 * g.stufe,
+      hatte,
+      titel: "📚 Geschichte gelesen!",
+      text: `${sofort} von ${g.fragen.length} Fragen auf Anhieb richtig`,
+      wie: (s) => { if (!s.geschichten.includes(g.id)) s.geschichten.push(g.id); },
+    });
+  }
+
+  unten.append(knopf("Zu den Fragen", () => frage(0), "haupt"));
+  zeige(el("header", {}, knopf("✕", geschichtenSeite, "klein"), el("h2", { textContent: g.titel }), el("span", { textContent: "📚" })),
+    kannSprechen() ? knopf("🔊 Ganze Geschichte vorlesen", () => sprich(...texte)) : null,
+    kannSprechen() ? knopf("⏹ Vorlesen anhalten", () => speechSynthesis.cancel(), "leise") : null,
+    el("section", { className: "karte" }, ...g.saetze.map(satz), bedeutung), unten);
+  window.scrollTo(0, 0);
+}
+
+// --- Eigene Wörter: selbst eingetragen, je Sprache, kommen in den Wiederholungsplan ---
+const EIGENE = "eigene";
+const EIGENE_MAX = 300; // je Sprache
+const kursId = (s) => (Object.hasOwn(KURSE, s.sprache) ? s.sprache : "en");
+const eigeneVon = (s) => s.eigene[kursId(s)] ?? [];
+const eigeneLektion = (s) => ({ id: EIGENE, titel: "Eigene Wörter", woerter: eigeneVon(s).map(([de, ziel]) => [de, ziel]) });
+const gueltigesWort = (t) => typeof t === "string" && t.length <= 80 && /[\p{L}\d]/u.test(t);
+
+// Wie wahlAufgabe; bei wenigen eigenen Wörtern helfen Wörter aus dem Kurs als falsche Antworten aus.
+const eigeneWahl = (l) => ([de, ziel]) => {
+  const optionen = [ziel];
+  for (const [d, z] of [...mische(l.woerter), ...mische(daten.kurs.lektionen.slice(0, 5).flatMap((x) => x.woerter))]) {
+    if (optionen.length < 3 && !gleich(d, de) && !optionen.some((o) => gleich(o, z))) optionen.push(z);
+  }
+  return { art: "wahl", frage: de, loesung: ziel, merke: null, optionen: mische(optionen) };
+};
+
+function eigeneUeben() {
+  const l = eigeneLektion(lies());
+  const woerter = mische(l.woerter).slice(0, 10);
+  runde(woerter.map((w, i) => ({ ...(i % 2 ? tippAufgabe : eigeneWahl)(l)(w), merke: null })), null, { bild: "✍️", punkte: Math.min(woerter.length, 5), art: EIGENE });
+}
+
+function eigeneSeite() {
+  const hatte = erreicht();
+  const liste = el("ul");
+  const meldung = el("p");
+  meldung.setAttribute("role", "status");
+  const ueben = knopf("Jetzt üben", eigeneUeben, "haupt");
+  const feld = (name) => {
+    const f = el("input", { placeholder: name, autocomplete: "off", maxLength: 80 });
+    f.setAttribute("aria-label", name);
+    f.autocapitalize = "off";
+    return f;
+  };
+  const deutsch = feld("Deutsch");
+  const fremd = feld(daten.kurs.sprache);
+
+  function eintragen(ev) {
+    ev.preventDefault();
+    const [de, ziel] = [deutsch, fremd].map((f) => f.value.trim().replace(/\s+/g, " "));
+    if (!gueltigesWort(de) || !gueltigesWort(ziel)) return (meldung.textContent = "Bitte beide Felder ausfüllen.");
+    const da = eigeneVon(lies());
+    if (da.some((w) => gleich(w[0], de) && gleich(w[1], ziel))) return (meldung.textContent = "Dieses Wort hast du schon.");
+    if (da.length >= EIGENE_MAX) return (meldung.textContent = `Mehr als ${EIGENE_MAX} Wörter je Sprache gehen nicht. Lösche zuerst eines.`);
+    let stand;
+    try {
+      stand = aendere((s) => (s.eigene[kursId(s)] = [...eigeneVon(s), [de, ziel, planEintrag(0, tagNr() + 1)]]));
+    } catch {
+      return (meldung.textContent = "Speichern hat nicht geklappt.");
+    }
+    const neu = abzeichen(stand).find((o) => o.da && !hatte.has(o.titel));
+    if (neu) hatte.add(neu.titel);
+    meldung.textContent = `✓ „${ziel}“ gespeichert. Morgen kommt es zum Wiederholen dran.` + (neu ? ` Neues Abzeichen: ${neu.bild} ${neu.titel}!` : "");
+    deutsch.value = fremd.value = "";
+    deutsch.focus();
+    fuelle();
+  }
+
+  function fuelle() {
+    const woerter = eigeneVon(lies());
+    ueben.hidden = !woerter.length;
+    liste.replaceChildren(...woerter.map(([de, ziel]) => {
+      const ton = kannSprechen() ? knopf("🔊", () => sprich(ziel), "klein") : null;
+      ton?.setAttribute("aria-label", `${ziel} anhören`);
+      const weg = knopf("🗑️", () => {
+        if (weg.textContent !== "Löschen?") return (weg.textContent = "Löschen?"); // erst der zweite Tipp löscht
+        try {
+          aendere((s) => (s.eigene[kursId(s)] = eigeneVon(s).filter((w) => w[0] !== de || w[1] !== ziel)));
+        } catch { /* bleibt stehen */ }
+        fuelle();
+      }, "klein");
+      weg.setAttribute("aria-label", `${ziel} löschen`);
+      return el("li", {}, el("span", { className: "breit" }, el("strong", { textContent: ziel }), el("br"), de), ton, weg);
+    }).reverse());
+  }
+
+  fuelle();
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Eigene Wörter" }), el("span", { textContent: "✍️" })),
+    el("p", { textContent: `Trage Wörter ein, die du auf ${daten.kurs.sprache} brauchst. Sie kommen von selbst in „Wiederholen“ dran. Die App prüft nicht, ob deine Übersetzung stimmt.` }),
+    el("form", { onsubmit: eintragen }, deutsch, fremd, el("button", { textContent: "Speichern", className: "haupt" })),
+    meldung, ueben, liste);
+}
+
+// --- Mit KI üben: fertiger Text zum Einfügen in eine KI nach Wahl. Die App selbst schickt nichts ab. ---
+const KI_NIVEAU = { 1: "Anfänger (etwa A1)", 2: "fortgeschritten (etwa A2 bis B1)", 3: "erfahren (etwa B2)" };
+const KI_THEMEN = ["Alltag", "Im Restaurant", "Einkaufen", "Auf Reisen", "Bei der Arbeit", "Hobbys und Freizeit", "Überrasch mich"];
+
+function kiText(thema, stufe) {
+  const s = lies();
+  const sprache = daten.kurs.sprache;
+  const gelernt = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).slice(-3).flatMap((l) => l.woerter);
+  const woerter = [...new Set([...mische(eigeneVon(s)).slice(0, 8), ...mische(gelernt).slice(0, 12)].map((w) => w[1]))];
+  return `Übe mit mir ${sprache}. Meine Muttersprache ist Deutsch, mein Niveau ist: ${KI_NIVEAU[stufe]}.\n`
+    + (thema === "Überrasch mich" ? "Such dir ein alltägliches Thema aus.\n" : `Thema: ${thema}.\n`)
+    + `Führe ein Gespräch mit mir. Schreibe jedes Mal nur ein bis zwei Sätze auf ${sprache}, passend zu meinem Niveau, und stelle mir dann eine Frage. Warte immer auf meine Antwort.\n`
+    + "Wenn ich einen Fehler mache, verbessere ihn kurz und erkläre ihn auf Deutsch in einem Satz. Danach geht das Gespräch weiter.\n"
+    + (woerter.length ? `Baue nach und nach diese Wörter ein, die ich gerade lerne: ${woerter.join(", ")}.\n` : "")
+    + "Nach zehn Antworten sagst du mir auf Deutsch, was schon gut war und was ich üben sollte.\nFang jetzt an.";
+}
+
+function kiSeite() {
+  const s = lies();
+  const beste = Math.max(1, ...daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id)).map((l) => l.stufe ?? 1));
+  const wahl = (name, werte) => {
+    const f = el("select", { onchange: () => fuelle() }, ...werte.map(([wert, text]) => el("option", { value: wert, textContent: text })));
+    f.setAttribute("aria-label", name);
+    return f;
+  };
+  const thema = wahl("Thema", KI_THEMEN.map((t) => [t, t]));
+  const stufe = wahl("Niveau", Object.entries(STUFENNAMEN));
+  stufe.value = beste;
+  const feld = el("textarea", { rows: 9, readOnly: true, onfocus: () => feld.select() });
+  feld.setAttribute("aria-label", "Text für die KI");
+  const kasten = el("div");
+  function fuelle() {
+    feld.value = kiText(thema.value, stufe.value);
+    kasten.replaceChildren(kopierKnopf(feld, "haupt")); // „Kopiert“ gilt nur für den alten Text
+  }
+  fuelle();
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Mit KI üben" }), el("span", { textContent: "🤖" })),
+    el("p", { textContent: "Eine KI wie ChatGPT oder Meta AI kann sich frei mit dir unterhalten und Fehler verbessern. Kopiere den Text und füge ihn dort ein." }),
+    thema, stufe, feld, kasten,
+    navigator.share ? knopf("📤 Senden an …", () => navigator.share({ text: feld.value }).catch(() => {})) : null,
+    el("a", { href: "https://chatgpt.com/", target: "_blank", rel: "noopener noreferrer", textContent: "ChatGPT öffnen" }),
+    el("p", { className: "gehoert", textContent: "Die KI gehört nicht zu Wortfunke und braucht Internet, oft auch ein Konto. Was du dort schreibst, geht an den Anbieter: bitte nichts Persönliches eingeben. KI kann sich auch irren." }));
 }
 
 // --- Sicherung: Fortschritt als Text auf ein anderes Gerät übertragen ---
@@ -767,7 +1003,10 @@ function ausCode(text) {
     if (!Array.isArray(o.fertig) || !Array.isArray(o.tage)) return null;
     return {
       punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen),
-      fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), falsch: texte(o.falsch),
+      fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), geschichten: texte(o.geschichten), falsch: texte(o.falsch),
+      eigene: Object.fromEntries(Object.keys(KURSE).filter((id) => Array.isArray(o.eigene?.[id])).map((id) => [id, o.eigene[id]
+        .filter((w) => Array.isArray(w) && w.length === 3 && gueltigesWort(w[0]) && gueltigesWort(w[1]) && zahl(w[2]) > 0 && planStufe(w[2]) < ABSTAENDE.length)
+        .slice(0, EIGENE_MAX)])),
       plan: Object.fromEntries(Object.entries(o.plan ?? {}).filter(([, x]) => Array.isArray(x) && x.every((n) => zahl(n) > 0 && planStufe(n) < ABSTAENDE.length))),
       tage: texte(o.tage).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t)),
       ziel: ZIELE.includes(o.ziel) ? o.ziel : 20, ziele: zahl(o.ziele), schutz: Math.min(zahl(o.schutz), SCHUTZ_MAX),
@@ -787,15 +1026,6 @@ function sicherung() {
   feld.setAttribute("aria-label", "Dein Sicherungstext");
   const eingabe = el("textarea", { rows: 4, placeholder: "Sicherungstext hier einfügen" });
   const meldung = el("p");
-  const kopieren = knopf("Text kopieren", async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      kopieren.textContent = "✓ Kopiert";
-    } catch {
-      feld.focus(); // dann von Hand kopieren
-      kopieren.textContent = "Bitte den markierten Text kopieren";
-    }
-  }, "haupt");
   const kurz = (s) => `${s.punkte} Punkte und ${s.fertig.length} Lektionen`;
   const laden = knopf("Fortschritt übernehmen", () => {
     const neu = ausCode(eingabe.value);
@@ -812,7 +1042,7 @@ function sicherung() {
   });
   zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Sicherung" }), el("span", { textContent: "💾" })),
     el("p", { textContent: "Neues Handy? Kopiere diesen Text, schick ihn dir selbst und füge ihn auf dem neuen Gerät unten ein." }),
-    feld, kopieren, el("h3", { textContent: "Sicherung einspielen" }), eingabe, laden, meldung);
+    feld, kopierKnopf(feld, "haupt"), el("h3", { textContent: "Sicherung einspielen" }), eingabe, laden, meldung);
 }
 
 function abzeichenSeite() {

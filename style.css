@@ -8,7 +8,7 @@ main { max-width: 480px; margin: 0 auto; padding: 16px; text-align: center; }
 h1 { color: var(--lila); }
 header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 progress { flex: 1; height: 14px; accent-color: var(--lila); }
-input, button, textarea { font: inherit; width: 100%; padding: 14px; margin: 6px 0; border-radius: 14px; border: 2px solid var(--rand); background: var(--karte); color: var(--text); }
+input, button, textarea, select { font: inherit; width: 100%; padding: 14px; margin: 6px 0; border-radius: 14px; border: 2px solid var(--rand); background: var(--karte); color: var(--text); }
 button { cursor: pointer; border-bottom-width: 5px; }
 button:disabled { opacity: .45; cursor: default; }
 .haupt { background: var(--lila); border-color: #43289c; color: #fff; }
@@ -61,3 +61,12 @@ div.blase { padding: 14px; margin: 6px 0; border: 2px solid var(--rand); border-
 .tag.da { background: #c9f2d5; color: #111; font-weight: 700; }
 .tag.eis { background: #cfe8ff; color: #111; }
 .tag.heute { border-color: var(--lila); }
+.lesesatz { text-align: left; border-bottom: 1px solid var(--rand); }
+.lesesatz p { margin: 8px 0 0; }
+.lesesatz p:first-child { font-size: 20px; line-height: 1.8; }
+.hilfe { display: inline; width: auto; max-width: 100%; margin: 0; padding: 0 2px; border: 0; border-bottom: 2px dotted var(--lila); border-radius: 4px; background: none; text-align: left; }
+.hilfe.aktiv { background: #e7e0ff; }
+.lesesatz .leise { padding: 6px 10px; margin: 0; font-size: 16px; }
+.karte .bedeutung { position: sticky; bottom: 0; margin: 0; padding: 12px 4px; background: var(--karte); font-weight: 700; }
+a { color: inherit; display: inline-block; padding: 12px; }
+[hidden] { display: none; }
