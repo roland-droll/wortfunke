@@ -43,8 +43,11 @@ function lies() {
   // woche: Stand der Wochenaufgabe, wochen: wie viele geschafft,
   // geschichten: gelesene Kurzgeschichten, eigene: je Sprache eigene Wörter als [deutsch, fremd, Planeintrag],
   // verben, diktate: geschaffte Runden, einstieg: je Sprache Stufe laut Einstufungstest,
+  // verlauf: Punkte je Tag, antworten: [richtig, falsch] beim ersten Versuch, patzer: wie oft eine Aufgabe falsch war,
+  // gems: Guthaben, doppeltBis: Ende der doppelten Punkte, koenig: Kapitel mit bestandener Challenge, meine: persönliche Lektionen,
   // sprache: gewählter Kurs; Punkte und Serie gelten für alle Sprachen gemeinsam
-  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], geschichten: [], eigene: {}, verben: 0, diktate: 0, einstieg: {}, tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
+  const leer = { punkte: 0, fertig: [], dialoge: [], frei: [], geschichten: [], eigene: {}, verben: 0, diktate: 0, einstieg: {},
+    verlauf: {}, antworten: [0, 0], patzer: {}, gems: 0, doppeltBis: 0, koenig: [], meine: { tag: "", zahl: 0 }, herzenAus: false, tage: [], falsch: [], geuebt: 0, perfekt: 0, blitz: 0, gesprochen: 0, mikro: false, sprache: "", ton: true, plan: {},
     ziel: 20, ziele: 0, heute: { tag: "", punkte: 0, da: false }, schutz: 0, gerettet: [],
     woche: { nr: 0, stand: 0, da: false }, wochen: 0 };
   try {
@@ -160,7 +163,7 @@ function abzeichen(s) {
   return [
     ["🌱", "Erster Schritt", "Eine Lektion geschafft", s.fertig.length > 0],
     ["💎", "Fehlerfrei", "Eine Lektion ohne Fehler", s.perfekt >= 1],
-    ["👑", "Meisterhaft", "10 Lektionen ohne Fehler", s.perfekt >= 10],
+    ["💫", "Meisterhaft", "10 Lektionen ohne Fehler", s.perfekt >= 10],
     ["🔥", "Dranbleiber", "3 Tage in Folge gelernt", tage >= 3],
     ["🚀", "Wochenheld", "7 Tage in Folge gelernt", tage >= 7],
     ["🌟", "Monatsheld", "30 Tage in Folge gelernt", tage >= 30],
@@ -176,6 +179,9 @@ function abzeichen(s) {
     ["✍️", "Wortsammler", "10 eigene Wörter gesammelt", Object.values(s.eigene).flat().length >= 10],
     ["🔤", "Verbprofi", "5 Runden im Verben-Trainer", s.verben >= 5],
     ["🎧", "Feines Ohr", "5 Diktate geschrieben", s.diktate >= 5],
+    ["🧩", "Maßgeschneidert", "5 persönliche Lektionen geschafft", s.meine.zahl >= 5],
+    ["👑", "Königlich", "Eine Königs-Challenge bestanden", s.koenig.length >= 1],
+    ["🏰", "Kronensammler", "5 Königs-Challenges bestanden", s.koenig.length >= 5],
     ["🎤", "Gut gesprochen", "10-mal richtig nachgesprochen", s.gesprochen >= 10],
     ["🧠", "Langzeitgedächtnis", "50 Wörter über Wochen behalten", Object.values(s.plan).flat().filter((x) => planStufe(x) >= 4).length >= 50],
     ...kapitel.map((k) => ["📘", k, "Kapitel komplett geschafft", fertig(alle.filter((l) => l.kapitel === k))]),
@@ -219,7 +225,7 @@ function wiederholen() {
   const faellig = geplant(lies()).filter((w) => w.tag <= heute).slice(0, PLAN_RUNDE);
   runde(mische(faellig).map(({ l, i, stufe }) => {
     const wahl = l.id === EIGENE ? eigeneWahl : wahlAufgabe;
-    return { ...(stufe < 2 ? wahl : tippAufgabe)(l)(l.woerter[i]), merke: null, plan: { id: l.id, i, stufe } };
+    return { ...(stufe < 2 ? wahl : tippAufgabe)(l)(l.woerter[i]), merke: null, wort: l.id === EIGENE ? null : schluessel(l, l.woerter[i][0]), plan: { id: l.id, i, stufe } };
   }), null, { bild: "🗓️", punkte: faellig.length, art: "plan" });
 }
 
@@ -422,7 +428,7 @@ async function startSeite() {
     const b = knopf((fertig ? "✓ " : offen ? "▶ " : "🔒 ") + l.titel, () => lektion(l), "lektion" + (fertig ? " fertig" : ""));
     b.disabled = !offen;
     const dialoge = (daten.kurs.dialoge ?? []).filter((d) => d.nach === l.id).map((d) => dialogKnopf(d, s, fertig));
-    if (l.kapitel && l.kapitel !== daten.kurs.lektionen[i + 1]?.kapitel) dialoge.push(...stufenDialoge(l.kapitel, s));
+    if (l.kapitel && l.kapitel !== daten.kurs.lektionen[i + 1]?.kapitel) dialoge.push(...stufenDialoge(l.kapitel, s), koenigKnopf(l.kapitel, s));
     gruppen.set(l.kapitel, [...(gruppen.get(l.kapitel) ?? []), b, ...dialoge]);
   });
   // Kapitel zum Auf- und Zuklappen; von selbst offen ist das, in dem es weitergeht.
@@ -431,7 +437,7 @@ async function startSeite() {
     const alle = daten.kurs.lektionen.filter((l) => l.kapitel === name);
     const geschafft = alle.filter((l) => s.fertig.includes(l.id)).length;
     const block = el("details", { open: daten.auf[name] ?? name === aktuell },
-      el("summary", { textContent: `${geschafft === alle.length ? "✓ " : ""}${name} (${geschafft}/${alle.length})`, onclick: () => (daten.auf[name] = !block.open) }),
+      el("summary", { textContent: `${s.koenig.includes(alle[0].id) ? "👑 " : geschafft === alle.length ? "✓ " : ""}${name} (${geschafft}/${alle.length})`, onclick: () => (daten.auf[name] = !block.open) }),
       ...tasten);
     return block;
   });
@@ -439,6 +445,7 @@ async function startSeite() {
     el("header", {},
       el("span", { textContent: `🔥 ${serie(s)}`, title: "Tage in Folge" }),
       s.schutz ? el("span", { textContent: `🧊 ${s.schutz}`, title: "Serien-Schutz: rettet je einen verpassten Tag" }) : null,
+      el("span", { textContent: `💎 ${s.gems}`, title: "Gems" }),
       el("span", { textContent: `⭐ ${s.punkte}`, title: "Punkte" })),
     el("h1", { textContent: "Wortfunke" }),
     el("h2", { textContent: daten.kurs.sprache }),
@@ -451,9 +458,11 @@ async function startSeite() {
     el("p", { textContent: punkteHeute(s) >= s.ziel ? `🎯 Tagesziel geschafft: ${punkteHeute(s)} Punkte. Stark!` : `🎯 Heute ${punkteHeute(s)} von ${s.ziel} Punkten` }),
     el("progress", { className: "ziel", max: s.ziel, value: Math.min(punkteHeute(s), s.ziel), ariaLabel: "Tagesziel" }),
     el("p", { textContent: `🎁 Wochenaufgabe: ${wochenAufgabe().text} ` + (wocheDa(s) ? "✓" : `(${Math.min(wochenStand(s), wochenAufgabe().ziel)}/${wochenAufgabe().ziel})`) }),
+    doppelt(s) ? el("p", { textContent: `✨ Doppelte Punkte: noch ${Math.ceil((s.doppeltBis - Date.now()) / 60000)} Minuten` }) : null,
     neuling ? knopf("🧭 Schon Vorkenntnisse? Zum Einstufungstest", einstufung, "haupt") : null,
     faellig ? knopf(`🗓️ Wiederholen (${faellig})`, wiederholen, "haupt") : null,
     plan.length && !faellig ? el("p", { textContent: `🗓️ Nächste Wiederholung: ${tageBis === 1 ? "morgen" : `in ${tageBis} Tagen`}` }) : null,
+    daten.kurs.lektionen.some((l) => s.fertig.includes(l.id)) ? knopf(s.meine.tag === tagText(new Date()) ? "🧩 Meine Lektion" : "🧩 Meine Lektion für heute", meineLektion, "haupt") : null,
     offeneFehler.length ? knopf(`🔁 Fehler üben (${offeneFehler.length})`, uebung, "haupt") : null,
     s.fertig.length ? knopf(`⚡ Blitzrunde${s.blitz ? ` · Rekord ${s.blitz}` : ""}`, blitzrunde) : null,
     el("nav", {},
@@ -468,7 +477,13 @@ async function startSeite() {
         startSeite();
       }) : null,
       eigeneVon(s).length || s.fertig.some((id) => daten.kurs.lektionen.some((l) => l.id === id)) ? knopf("📖 Wörterbuch", woerterbuch) : null,
+      knopf(s.herzenAus ? "♾️ Herzen aus" : "❤️ Herzen an", () => {
+        try { aendere((x) => (x.herzenAus = !x.herzenAus)); } catch { /* bleibt, wie es ist */ }
+        startSeite();
+      }),
       knopf(`🎯 Tagesziel: ${s.ziel}`, zielSeite),
+      knopf("📊 Statistik", statistik),
+      knopf("💎 Gems", gemsSeite),
       knopf("📅 Kalender", () => kalender()),
       knopf("📤 Teilen", teilen),
       knopf("💾 Sicherung", sicherung),
@@ -1109,6 +1124,133 @@ function einstufung() {
     knopf("Test starten", frage, "haupt"));
 }
 
+// --- Statistik: Punkte je Tag, Trefferquote und schwierige Wörter ---
+const VERLAUF_TAGE = 60;
+const PATZER_MAX = 100; // nur die schwierigsten merken, damit die Sicherung kurz bleibt
+
+// Zählt nur den ersten Versuch je Aufgabe. Wer eine Aufgabe beim Üben weiß, baut ihre Patzer wieder ab.
+function zaehleAntwort(a, richtig, l) {
+  if (a.gezaehlt || a.art === "paare") return;
+  a.gezaehlt = true;
+  const k = a.merke ?? a.wort;
+  try {
+    aendere((s) => {
+      s.antworten[richtig ? 0 : 1]++;
+      if (!k) return;
+      if (!richtig) s.patzer[k] = (s.patzer[k] ?? 0) + 1;
+      else if (!l && s.patzer[k] && --s.patzer[k] === 0) delete s.patzer[k];
+      if (Object.keys(s.patzer).length > PATZER_MAX) s.patzer = Object.fromEntries(Object.entries(s.patzer).sort((x, y) => y[1] - x[1]).slice(0, PATZER_MAX));
+    });
+  } catch { /* zählt dann nicht mit */ }
+}
+
+function statistik() {
+  const s = lies();
+  const vor = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+  const tage = Array.from({ length: 7 }, (_, i) => vor(6 - i)).map((d) => [d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }), s.verlauf[tagText(d)] ?? 0]);
+  const hoechst = Math.max(s.ziel, ...tage.map(([, n]) => n));
+  const summe = (woche) => Object.entries(s.verlauf).filter(([t]) => wochenNr(nrVonTag(t)) === woche).reduce((n, [, x]) => n + x, 0);
+  const plan = daten.kurs.lektionen.flatMap((l) => (s.plan[l.id] ?? []).slice(0, l.woerter.length));
+  const gesamt = s.antworten[0] + s.antworten[1];
+  const texte = new Map(daten.kurs.lektionen.flatMap((l) => [...l.woerter, ...l.saetze, ...(l.luecken ?? []).map((x) => [x.satz, x.satz.replace("___", x.optionen[0]), x.de])]
+    .map(([k, ziel, de]) => [schluessel(l, k), [de ?? k, ziel]])));
+  const schwer = Object.entries(s.patzer).filter(([k]) => texte.has(k)).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Statistik" }), el("span", { textContent: "📊" })),
+    el("h3", { textContent: "Punkte der letzten 7 Tage" }),
+    el("div", { className: "verlaufstage" }, ...tage.flatMap(([name, n]) => [el("span", { textContent: name }), el("progress", { max: hoechst, value: n, ariaLabel: name }), el("strong", { textContent: n })])),
+    el("p", { textContent: `Diese Woche: ${summe(wochenNr())} Punkte · letzte Woche: ${summe(wochenNr() - 1)}` }),
+    gesamt ? el("p", { textContent: `Trefferquote: ${Math.round((100 * s.antworten[0]) / gesamt)} % von ${gesamt} Antworten auf Anhieb richtig` }) : null,
+    el("p", { textContent: "Punkte je Tag, Trefferquote und schwierige Wörter zählen erst seit dieser Funktion." }),
+    el("h3", { textContent: `Wortschatz ${daten.kurs.sprache}` }),
+    el("p", { textContent: `${plan.length} Wörter gelernt, davon ${plan.filter((x) => planStufe(x) >= 4).length} über Wochen behalten` + (eigeneVon(s).length ? `, dazu ${eigeneVon(s).length} eigene` : "") }),
+    el("h3", { textContent: "Was dir schwerfällt" }),
+    schwer.length ? el("ul", {}, ...schwer.map(([k, n]) => el("li", {}, el("span", { className: "breit" }, el("strong", { textContent: texte.get(k)[1] }), el("br"), texte.get(k)[0]), `${n}× falsch`)))
+      : el("p", { textContent: "Noch nichts. Stark!" }),
+    schwer.length ? knopf("🧩 In „Meine Lektion“ üben", meineLektion, "haupt") : null);
+  window.scrollTo(0, 0);
+}
+
+// --- Meine Lektion: Fehler, schwierige und noch wacklige Wörter, aufgefüllt mit bekannten Sätzen ---
+const MEINE_AUFGABEN = 12;
+function meineLektion() {
+  const s = lies();
+  const fertig = daten.kurs.lektionen.filter((l) => s.fertig.includes(l.id));
+  const patzer = (l, w) => s.patzer[schluessel(l, w[0])] ?? 0;
+  const schwer = fertig.flatMap((l) => l.woerter.filter((w) => patzer(l, w)).map((w) => [patzer(l, w), tippAufgabe(l)(w)])).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+  const wacklig = mische(geplant(s).filter((x) => x.l.id !== EIGENE)).sort((a, b) => a.stufe - b.stufe).map((x) => wahlAufgabe(x.l)(x.l.woerter[x.i]));
+  const saetze = mische(fertig.flatMap((l) => l.saetze.map((satz) => [l, satz])));
+  const hoeren = s.ton && kannSprechen() ? saetze.splice(0, 2).map(([l, satz]) => hoerAufgaben(l, l.woerter[0], satz)[1]) : [];
+  const liste = [];
+  const nimm = (aufgaben, bis) => {
+    for (const a of aufgaben) if (liste.length < bis && !liste.some((x) => x.merke === a.merke)) liste.push(a);
+  };
+  nimm(mische(fehlerAufgaben(s)), 4);
+  nimm(schwer, 7);
+  nimm(wacklig, 9);
+  nimm(saetze.map(([l, satz]) => satzAufgabe(l)(satz)), MEINE_AUFGABEN - hoeren.length);
+  nimm(hoeren, MEINE_AUFGABEN);
+  const heute = tagText(new Date());
+  runde(liste, null, { bild: "🧩", punkte: s.meine.tag === heute ? 5 : 15, art: "meine", zusatz: { stand: (x) => (x.meine = { tag: heute, zahl: x.meine.zahl + 1 }) } });
+}
+
+// --- Königs-Challenge: schwere Prüfung über ein ganzes Kapitel mit drei Herzen, beliebig oft ---
+const KOENIG_HERZEN = 3;
+function koenigKnopf(kapitel, s) {
+  const lektionen = daten.kurs.lektionen.filter((l) => l.kapitel === kapitel);
+  const offen = lektionen.every((l) => s.fertig.includes(l.id));
+  const da = s.koenig.includes(lektionen[0].id);
+  const k = knopf(`${offen ? (da ? "✓ " : "") + "👑" : "🔒"} Königs-Challenge`, () => koenig(lektionen), "dialog koenig" + (da ? " fertig" : ""));
+  k.disabled = !offen;
+  return k;
+}
+
+function koenig(lektionen) {
+  const id = lektionen[0].id; // Kapitelnamen gibt es in jeder Sprache, Kennungen nur einmal
+  const da = lies().koenig.includes(id);
+  const alle = (was, wie) => mische(lektionen.flatMap((l) => (l[was] ?? []).map(wie(l))));
+  const luecken = alle("luecken", lueckenAufgabe).slice(0, 4);
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Königs-Challenge" }), el("span", { textContent: "👑" })),
+    el("p", { textContent: `15 Aufgaben aus dem Kapitel „${lektionen[0].kapitel}“, fast nur Schreiben und Satzbau. Du hast ${KOENIG_HERZEN} Herzen und beliebig viele Versuche.` }),
+    el("p", { textContent: da ? "Schon bestanden: 10 Punkte für die Wiederholung." : `Belohnung: 30 Punkte und ${GEMS.koenig} 💎` }),
+    knopf("Los geht’s", () => runde(mische([...alle("woerter", tippAufgabe).slice(0, 8), ...luecken, ...alle("saetze", satzAufgabe).slice(0, 7 - luecken.length)]), null, {
+      bild: "👑", punkte: da ? 10 : 30, art: "koenig", herzen: KOENIG_HERZEN, nochmal: () => koenig(lektionen),
+      zusatz: { titel: "👑 Challenge bestanden!", gems: da ? 0 : GEMS.koenig, stand: (s) => { if (!s.koenig.includes(id)) s.koenig.push(id); } },
+    }), "haupt"));
+}
+
+// --- Gems: nur im Spiel verdient, nicht käuflich ---
+const GEMS = { runde: 1, ziel: 5, woche: 20, koenig: 15 };
+const PREIS_SCHUTZ = 40;
+const PREIS_DOPPELT = 20;
+const DOPPELT_MINUTEN = 15;
+const doppelt = (s) => s.doppeltBis > Date.now();
+
+function gemsSeite() {
+  const s = lies();
+  const kaufe = (preis, wie) => () => {
+    try {
+      aendere((x) => {
+        if (x.gems < preis) return;
+        x.gems -= preis;
+        wie(x);
+      });
+    } catch { /* nichts abgezogen */ }
+    gemsSeite();
+  };
+  const schutz = knopf(`🧊 Serien-Schutz: ${PREIS_SCHUTZ} 💎`, kaufe(PREIS_SCHUTZ, (x) => x.schutz++), "lektion");
+  schutz.disabled = s.gems < PREIS_SCHUTZ || s.schutz >= SCHUTZ_MAX;
+  const punkte = knopf(`✨ ${DOPPELT_MINUTEN} Minuten doppelte Punkte: ${PREIS_DOPPELT} 💎`, kaufe(PREIS_DOPPELT, (x) => (x.doppeltBis = Date.now() + DOPPELT_MINUTEN * 60000)), "lektion");
+  punkte.disabled = s.gems < PREIS_DOPPELT || doppelt(s);
+  zeige(el("header", {}, knopf("✕", startSeite, "klein"), el("h2", { textContent: "Gems" }), el("span", { textContent: `💎 ${s.gems}` })),
+    el("h3", { textContent: "Eintauschen" }),
+    schutz, el("p", { textContent: s.schutz >= SCHUTZ_MAX ? `Dein Vorrat ist voll (${SCHUTZ_MAX}).` : `Rettet deine Serie über einen verpassten Tag. Vorrat: ${s.schutz} von ${SCHUTZ_MAX}.` }),
+    punkte, el("p", { textContent: doppelt(s) ? `Läuft noch ${Math.ceil((s.doppeltBis - Date.now()) / 60000)} Minuten.` : "Zählt für alles, was du in dieser Zeit abschließt. Die Zeit läuft sofort los." }),
+    el("h3", { textContent: "So verdienst du Gems" }),
+    el("ul", {}, ...[["Eine Runde mit mindestens 5 Punkten", GEMS.runde], ["Tagesziel erreicht", GEMS.ziel], ["Königs-Challenge zum ersten Mal bestanden", GEMS.koenig], ["Wochenaufgabe geschafft", GEMS.woche]]
+      .map(([text, n]) => el("li", {}, el("span", { className: "breit", textContent: text }), `+${n} 💎`))),
+    el("p", { textContent: "Gems gibt es nur fürs Lernen. Geld kosten sie nie." }));
+}
+
 // --- Sicherung: Fortschritt als Text auf ein anderes Gerät übertragen ---
 const KENNUNG = "WORTFUNKE1:";
 const alsCode = (s) => KENNUNG + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(s))));
@@ -1123,9 +1265,13 @@ function ausCode(text) {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     const zahl = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
     const texte = (x) => (Array.isArray(x) ? [...new Set(x.filter((t) => typeof t === "string"))] : []);
+    const zahlen = (x, gut = () => true) => Object.fromEntries(Object.entries(x ?? {}).filter(([k, n]) => gut(k) && zahl(n) > 0));
     if (!Array.isArray(o.fertig) || !Array.isArray(o.tage)) return null;
     return {
       punkte: zahl(o.punkte), geuebt: zahl(o.geuebt), perfekt: zahl(o.perfekt), blitz: zahl(o.blitz), gesprochen: zahl(o.gesprochen), verben: zahl(o.verben), diktate: zahl(o.diktate),
+      verlauf: zahlen(o.verlauf, (t) => /^\d{4}-\d{2}-\d{2}$/.test(t)), patzer: zahlen(o.patzer),
+      antworten: [zahl(o.antworten?.[0]), zahl(o.antworten?.[1])], gems: zahl(o.gems), doppeltBis: Math.min(zahl(o.doppeltBis), Date.now() + DOPPELT_MINUTEN * 60000),
+      koenig: texte(o.koenig), meine: { tag: String(o.meine?.tag ?? ""), zahl: zahl(o.meine?.zahl) },
       einstieg: Object.fromEntries(Object.keys(KURSE).filter((id) => [1, 2, 3].includes(o.einstieg?.[id])).map((id) => [id, o.einstieg[id]])),
       fertig: texte(o.fertig), dialoge: texte(o.dialoge), frei: texte(o.frei), geschichten: texte(o.geschichten), falsch: texte(o.falsch),
       eigene: Object.fromEntries(Object.keys(KURSE).filter((id) => Array.isArray(o.eigene?.[id])).map((id) => [id, o.eigene[id]
@@ -1241,7 +1387,10 @@ const gleich = (a, b) => {
 const erreicht = () => new Set(abzeichen(lies()).filter((o) => o.da).map((o) => o.titel));
 
 // Speichert das Ergebnis und zeigt es samt neuen Abzeichen. art: für die Wochenaufgabe. gelernt: zählt der Tag für die Serie?
-function abschluss({ art, punkte, hatte, titel, text, wie, gelernt = true }) {
+function abschluss({ art, punkte: grund, hatte, titel, text, wie, gelernt = true, gems = 0 }) {
+  const mal = doppelt(lies()) ? 2 : 1;
+  const punkte = grund * mal;
+  let neueGems = 0;
   let stand;
   let zielDa = false;
   let schutzNeu = false;
@@ -1265,16 +1414,20 @@ function abschluss({ art, punkte, hatte, titel, text, wie, gelernt = true }) {
         schutzNeu = serie(s) % 7 === 0 && s.schutz < SCHUTZ_MAX;
         if (schutzNeu) s.schutz++;
       }
+      s.verlauf[heute] = (s.verlauf[heute] ?? 0) + punkte;
+      for (const tag of Object.keys(s.verlauf).sort().slice(0, -VERLAUF_TAGE)) delete s.verlauf[tag];
       wocheNeu = zaehleWoche(s, gelernt ? art : "", punkte);
+      neueGems = gems + (gelernt && grund >= 5 ? GEMS.runde : 0) + (zielDa ? GEMS.ziel : 0) + (wocheNeu ? GEMS.woche : 0);
+      s.gems += neueGems;
       wie(s);
     });
   } catch {
     return zeige(el("p", { textContent: "Speichern hat nicht geklappt (privater Modus?)." }),
-      knopf("Neu versuchen", () => abschluss({ art, punkte, hatte, titel, text, wie, gelernt }), "haupt"), knopf("Zur Übersicht", startSeite));
+      knopf("Neu versuchen", () => abschluss({ art, punkte: grund, hatte, titel, text, wie, gelernt, gems }), "haupt"), knopf("Zur Übersicht", startSeite));
   }
   const neue = abzeichen(stand).filter((o) => o.da && !hatte.has(o.titel));
   zeige(el("h1", { textContent: titel }),
-    el("p", { textContent: `+${punkte} Punkte · 🔥 ${tageWort(serie(stand))} in Folge` }),
+    el("p", { textContent: `+${punkte} Punkte${mal > 1 ? " (doppelt)" : ""}${neueGems ? ` · +${neueGems} 💎` : ""} · 🔥 ${tageWort(serie(stand))} in Folge` }),
     text ? el("p", { textContent: text }) : null,
     el("p", { textContent: zielDa ? "🎯 Tagesziel geschafft!" : stand.heute.da ? "" : `🎯 Heute ${stand.heute.punkte} von ${stand.ziel} Punkten` }),
     wocheNeu ? el("p", { textContent: `🎁 Wochenaufgabe geschafft! +${WOCHEN_BONUS} Bonuspunkte` }) : null,
@@ -1381,7 +1534,9 @@ function kennenlernen(l, i = 0) {
 const uebung = () => runde(mische(fehlerAufgaben(lies())).slice(0, 8), null);
 
 // Spielt Aufgaben durch. Ohne Lektion ist es eine Übung (Fehler oder Wiederholung): ohne Herzen.
-function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) {
+// herzen: so viele Fehler beenden auch eine Runde ohne Lektion. nochmal: startet sie neu. zusatz: weitere Angaben für den Abschluss.
+function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler", herzen = Infinity, nochmal = null, zusatz = {} } = {}) {
+  const leben = l && !lies().herzenAus ? daten.herzen : herzen;
   const gesamt = aufgaben.length;
   let geschafft = 0;
   let fehler = 0;
@@ -1394,7 +1549,7 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
     const kopf = el("header", {},
       knopf("✕", startSeite, "klein"),
       el("progress", { max: gesamt, value: geschafft }),
-      el("span", { textContent: l ? `❤️ ${daten.herzen - fehler}` : bild }));
+      el("span", { textContent: leben < Infinity ? `❤️ ${leben - fehler}` : l ? "♾️" : bild }));
     ({ wahl, luecke, paare, satz, tippen, hoerWahl, hoerSatz, diktatSatz })[a.art](a, kopf);
   }
 
@@ -1407,11 +1562,12 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
       aufgaben.push(a);
       danebenGewesen.add(a.merke);
     }
+    zaehleAntwort(a, richtig, l);
     if (a.plan) merkePlan(a.plan, richtig);
     a.plan = null; // Wiederkehrende Aufgaben derselben Runde zählen nicht mehr
     merkeErgebnis(a, richtig);
     inhalt.querySelectorAll("button, input").forEach((e) => (e.disabled = true));
-    const weiter = knopf("Weiter", () => (l && fehler >= daten.herzen ? verloren() : naechste()), "haupt");
+    const weiter = knopf("Weiter", () => (fehler >= leben ? verloren() : naechste()), "haupt");
     inhalt.append(el("div", { className: richtig ? "richtig" : "falsch" },
       el("p", { textContent: (richtig ? "Richtig! " : "Leider falsch. Richtig: ") + (a.erklaerung ?? (richtig ? hinweis : loesung)) }),
       a.warum ? el("p", { textContent: `💡 ${a.warum}` }) : null,
@@ -1564,9 +1720,9 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
   function ende() {
     abschluss({
       art: l ? "lektion" : art,
-      punkte: l ? 10 + daten.herzen - fehler : punkte,
+      punkte: l ? Math.max(10, 10 + daten.herzen - fehler) : punkte,
       hatte,
-      titel: "🎉 Geschafft!",
+      titel: zusatz.titel ?? "🎉 Geschafft!",
       text: l && fehler ? "Deine Fehler findest du auf der Startseite unter „Fehler üben“." : "",
       wie: (s) => {
         if (l && !s.fertig.includes(l.id)) s.fertig.push(l.id);
@@ -1574,14 +1730,16 @@ function runde(aufgaben, l, { bild = "🔁", punkte = 5, art = "fehler" } = {}) 
         if (art === "verben") s.verben++;
         if (art === "diktat") s.diktate++;
         if (l) s.plan[l.id] ??= l.woerter.map(() => planEintrag(0, tagNr() + 1));
+        zusatz.stand?.(s);
       },
+      gems: zusatz.gems,
     });
   }
 
   function verloren() {
     zeige(el("h1", { textContent: "💔 Keine Herzen mehr" }),
-      knopf("Noch einmal", () => abfrage(l), "haupt"),
-      knopf("👀 Wörter ansehen", () => kennenlernen(l)), knopf("Zur Übersicht", startSeite));
+      knopf("Noch einmal", nochmal ?? (() => abfrage(l)), "haupt"),
+      l ? knopf("👀 Wörter ansehen", () => kennenlernen(l)) : null, knopf("Zur Übersicht", startSeite));
   }
 
   naechste();
